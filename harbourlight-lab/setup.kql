@@ -1,0 +1,110 @@
+// Harbourlight Logistics lab - setup script
+// 'KQL for SOC Analysts' by Adam Ward
+// Paste this whole script into your free Azure Data Explorer cluster, select the database
+// 'Harbourlight', and press Run. It takes about a minute. Safe to run again at any time:
+// it rebuilds the lab from scratch (your Progress table is kept).
+
+.execute database script <|
+.set-or-replace SigninLogs <|
+let LabShift = startofday(now()) - datetime(2026-12-01);
+externaldata(TimeGenerated:datetime, UserPrincipalName:string, UserDisplayName:string, AppDisplayName:string, IPAddress:string, Location:string, ResultType:string, ResultDescription:string, AuthenticationRequirement:string, ClientAppUsed:string, UserAgent:string, DeviceDetail:dynamic, LocationDetails:dynamic, CorrelationId:string)
+[h@"https://raw.githubusercontent.com/soufnow/harbourlight-lab/main/data/SigninLogs.csv"]
+with (format="csv", ignoreFirstRecord=true)
+| extend TimeGenerated = TimeGenerated + LabShift
+
+.set-or-replace EmailEvents <|
+let LabShift = startofday(now()) - datetime(2026-12-01);
+externaldata(TimeGenerated:datetime, NetworkMessageId:string, SenderFromAddress:string, SenderFromDomain:string, SenderIPv4:string, RecipientEmailAddress:string, Subject:string, DeliveryAction:string, ThreatTypes:string, AttachmentCount:int, UrlCount:int)
+[h@"https://raw.githubusercontent.com/soufnow/harbourlight-lab/main/data/EmailEvents.csv"]
+with (format="csv", ignoreFirstRecord=true)
+| extend TimeGenerated = TimeGenerated + LabShift
+
+.set-or-replace EmailUrlInfo <|
+let LabShift = startofday(now()) - datetime(2026-12-01);
+externaldata(TimeGenerated:datetime, NetworkMessageId:string, Url:string, UrlDomain:string)
+[h@"https://raw.githubusercontent.com/soufnow/harbourlight-lab/main/data/EmailUrlInfo.csv"]
+with (format="csv", ignoreFirstRecord=true)
+| extend TimeGenerated = TimeGenerated + LabShift
+
+.set-or-replace UrlClickEvents <|
+let LabShift = startofday(now()) - datetime(2026-12-01);
+externaldata(TimeGenerated:datetime, AccountUpn:string, Url:string, ActionType:string, IPAddress:string, NetworkMessageId:string)
+[h@"https://raw.githubusercontent.com/soufnow/harbourlight-lab/main/data/UrlClickEvents.csv"]
+with (format="csv", ignoreFirstRecord=true)
+| extend TimeGenerated = TimeGenerated + LabShift
+
+.set-or-replace OfficeActivity <|
+let LabShift = startofday(now()) - datetime(2026-12-01);
+externaldata(TimeGenerated:datetime, UserId:string, Operation:string, OfficeWorkload:string, ClientIP:string, OfficeObjectId:string, Parameters:string)
+[h@"https://raw.githubusercontent.com/soufnow/harbourlight-lab/main/data/OfficeActivity.csv"]
+with (format="csv", ignoreFirstRecord=true)
+| extend TimeGenerated = TimeGenerated + LabShift
+
+.set-or-replace AuditLogs <|
+let LabShift = startofday(now()) - datetime(2026-12-01);
+externaldata(TimeGenerated:datetime, OperationName:string, InitiatedBy:string, TargetUser:string, Result:string)
+[h@"https://raw.githubusercontent.com/soufnow/harbourlight-lab/main/data/AuditLogs.csv"]
+with (format="csv", ignoreFirstRecord=true)
+| extend TimeGenerated = TimeGenerated + LabShift
+
+.set-or-replace DeviceProcessEvents <|
+let LabShift = startofday(now()) - datetime(2026-12-01);
+externaldata(TimeGenerated:datetime, DeviceName:string, AccountName:string, FileName:string, FolderPath:string, ProcessCommandLine:string, InitiatingProcessFileName:string, InitiatingProcessCommandLine:string)
+[h@"https://raw.githubusercontent.com/soufnow/harbourlight-lab/main/data/DeviceProcessEvents.csv"]
+with (format="csv", ignoreFirstRecord=true)
+| extend TimeGenerated = TimeGenerated + LabShift
+
+.set-or-replace SecurityEvent <|
+let LabShift = startofday(now()) - datetime(2026-12-01);
+externaldata(TimeGenerated:datetime, Computer:string, EventID:int, Activity:string, Account:string, LogonType:int, IpAddress:string, NewProcessName:string, CommandLine:string, ParentProcessName:string, TaskName:string)
+[h@"https://raw.githubusercontent.com/soufnow/harbourlight-lab/main/data/SecurityEvent.csv"]
+with (format="csv", ignoreFirstRecord=true)
+| extend TimeGenerated = TimeGenerated + LabShift
+
+.set-or-replace DeviceNetworkEvents <|
+let LabShift = startofday(now()) - datetime(2026-12-01);
+externaldata(TimeGenerated:datetime, DeviceName:string, ActionType:string, LocalIP:string, RemoteIP:string, RemotePort:int, RemoteUrl:string, InitiatingProcessFileName:string)
+[h@"https://raw.githubusercontent.com/soufnow/harbourlight-lab/main/data/DeviceNetworkEvents.csv"]
+with (format="csv", ignoreFirstRecord=true)
+| extend TimeGenerated = TimeGenerated + LabShift
+
+.set-or-replace CommonSecurityLog <|
+let LabShift = startofday(now()) - datetime(2026-12-01);
+externaldata(TimeGenerated:datetime, DeviceVendor:string, DeviceProduct:string, SourceIP:string, DestinationIP:string, DestinationPort:int, SentBytes:long, ReceivedBytes:long, DeviceAction:string, RequestURL:string)
+[h@"https://raw.githubusercontent.com/soufnow/harbourlight-lab/main/data/CommonSecurityLog.csv"]
+with (format="csv", ignoreFirstRecord=true)
+| extend TimeGenerated = TimeGenerated + LabShift
+
+.set-or-replace DeviceLogonEvents <|
+let LabShift = startofday(now()) - datetime(2026-12-01);
+externaldata(TimeGenerated:datetime, DeviceName:string, AccountName:string, LogonType:string, ActionType:string, RemoteIP:string)
+[h@"https://raw.githubusercontent.com/soufnow/harbourlight-lab/main/data/DeviceLogonEvents.csv"]
+with (format="csv", ignoreFirstRecord=true)
+| extend TimeGenerated = TimeGenerated + LabShift
+
+.set-or-replace Answers <|
+datatable(DrillId:string, AnswerHash:string)
+[
+"1.1", "f05ab264302e0a84e308a59536a06e9f860caf5d6215a4d65fe73f8973039c10",
+"3.1", "26d228663f13a88592a12d16cf9587caab0388b262d6d9f126ed62f9333aca94",
+"3.2", "d4779bfb994dba0ca53207b258cdc279c040a829800dad081a2b7e3c92e497d2",
+"3.3", "5cd5e6e836cd713686bd2ccc7a5626db84a4c23f91d00d02eaed726d9f5b7220",
+"3.4", "f5ca38f748a1d6eaf726b8a42fb575c3c71f1864a8143301782de13da2d9202b"
+]
+
+.create-merge table Progress (DrillId:string, Result:string, CheckedAt:datetime)
+
+.create-or-alter function with (docstring="Check a drill answer: CheckDrill('3.1', 'your answer')") CheckDrill(drill:string, answer:string) {
+Answers
+| where DrillId == drill
+| extend Result = iff(AnswerHash == hash_sha256(tolower(trim(@"\s+", answer))), "Correct", "Not yet - try again")
+| project DrillId, Result, CheckedAt = now()
+}
+
+.create-or-alter function with (docstring="Your overall lab score") MyScore() {
+let total = toscalar(Answers | count);
+Progress
+| where Result == "Correct"
+| summarize Solved = dcount(DrillId)
+| extend Total = total, Percent = round(100.0 * Solved / total, 0)
+}

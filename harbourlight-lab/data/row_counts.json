@@ -1,0 +1,13 @@
+{
+  "SigninLogs": 8237,
+  "EmailEvents": 13405,
+  "EmailUrlInfo": 3781,
+  "UrlClickEvents": 981,
+  "OfficeActivity": 14240,
+  "AuditLogs": 319,
+  "DeviceProcessEvents": 32234,
+  "SecurityEvent": 8574,
+  "DeviceNetworkEvents": 20400,
+  "CommonSecurityLog": 20400,
+  "DeviceLogonEvents": 3189
+}
