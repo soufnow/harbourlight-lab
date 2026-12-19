@@ -99,7 +99,10 @@ datatable(DrillId:string, AnswerHash:string)
 "5.2", "5feceb66ffc86f38d952786c6d696c79c2dbc239dd4e91b46729d73a27fb57e9",
 "5.3", "4074d9b6e3872be10634f2c51d1f93c232ed250f5a326450202dfa254f8afe99",
 "5.4", "9143033a90fce4ae9541105420595bf9ab1e1da51130c1529fbcc62ea86e60a0",
-"5.5", "d59eced1ded07f84c145592f65bdf854358e009c5cd705f5215bf18697fed103"
+"5.5", "d59eced1ded07f84c145592f65bdf854358e009c5cd705f5215bf18697fed103",
+"6.1", "6b51d431df5d7f141cbececcf79edf3dd861c3b4069f0b11661a3eefacbba918",
+"6.2", "b7a56873cd771f2c446d369b649430b65a756ba278ff97ec81bb6f55b2e73569",
+"6.3", "d4735e3a265e16eee03f59718b9b5d03019c07d8b6c51f90da3a666eec13ab35"
 ]
 
 .create-merge table Progress (DrillId:string, Result:string, CheckedAt:datetime)
