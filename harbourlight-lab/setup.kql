@@ -6,79 +6,79 @@
 
 .execute database script <|
 .set-or-replace SigninLogs <|
-let LabShift = startofday(now()) - datetime(2026-12-01);
+let LabShift = 7d * toint((startofday(now()) - datetime(2026-12-01)) / 7d);
 externaldata(TimeGenerated:datetime, UserPrincipalName:string, UserDisplayName:string, AppDisplayName:string, IPAddress:string, Location:string, ResultType:string, ResultDescription:string, AuthenticationRequirement:string, ClientAppUsed:string, UserAgent:string, DeviceDetail:dynamic, LocationDetails:dynamic, CorrelationId:string)
-[h@"https://raw.githubusercontent.com/soufnow/harbourlight-lab/main/data/SigninLogs.csv"]
+[h@"https://raw.githubusercontent.com/soufnow/harbourlight-lab/main/harbourlight-lab/data/SigninLogs.csv"]
 with (format="csv", ignoreFirstRecord=true)
 | extend TimeGenerated = TimeGenerated + LabShift
 
 .set-or-replace EmailEvents <|
-let LabShift = startofday(now()) - datetime(2026-12-01);
+let LabShift = 7d * toint((startofday(now()) - datetime(2026-12-01)) / 7d);
 externaldata(TimeGenerated:datetime, NetworkMessageId:string, SenderFromAddress:string, SenderFromDomain:string, SenderIPv4:string, RecipientEmailAddress:string, Subject:string, DeliveryAction:string, ThreatTypes:string, AttachmentCount:int, UrlCount:int)
-[h@"https://raw.githubusercontent.com/soufnow/harbourlight-lab/main/data/EmailEvents.csv"]
+[h@"https://raw.githubusercontent.com/soufnow/harbourlight-lab/main/harbourlight-lab/data/EmailEvents.csv"]
 with (format="csv", ignoreFirstRecord=true)
 | extend TimeGenerated = TimeGenerated + LabShift
 
 .set-or-replace EmailUrlInfo <|
-let LabShift = startofday(now()) - datetime(2026-12-01);
+let LabShift = 7d * toint((startofday(now()) - datetime(2026-12-01)) / 7d);
 externaldata(TimeGenerated:datetime, NetworkMessageId:string, Url:string, UrlDomain:string)
-[h@"https://raw.githubusercontent.com/soufnow/harbourlight-lab/main/data/EmailUrlInfo.csv"]
+[h@"https://raw.githubusercontent.com/soufnow/harbourlight-lab/main/harbourlight-lab/data/EmailUrlInfo.csv"]
 with (format="csv", ignoreFirstRecord=true)
 | extend TimeGenerated = TimeGenerated + LabShift
 
 .set-or-replace UrlClickEvents <|
-let LabShift = startofday(now()) - datetime(2026-12-01);
+let LabShift = 7d * toint((startofday(now()) - datetime(2026-12-01)) / 7d);
 externaldata(TimeGenerated:datetime, AccountUpn:string, Url:string, ActionType:string, IPAddress:string, NetworkMessageId:string)
-[h@"https://raw.githubusercontent.com/soufnow/harbourlight-lab/main/data/UrlClickEvents.csv"]
+[h@"https://raw.githubusercontent.com/soufnow/harbourlight-lab/main/harbourlight-lab/data/UrlClickEvents.csv"]
 with (format="csv", ignoreFirstRecord=true)
 | extend TimeGenerated = TimeGenerated + LabShift
 
 .set-or-replace OfficeActivity <|
-let LabShift = startofday(now()) - datetime(2026-12-01);
+let LabShift = 7d * toint((startofday(now()) - datetime(2026-12-01)) / 7d);
 externaldata(TimeGenerated:datetime, UserId:string, Operation:string, OfficeWorkload:string, ClientIP:string, OfficeObjectId:string, Parameters:string)
-[h@"https://raw.githubusercontent.com/soufnow/harbourlight-lab/main/data/OfficeActivity.csv"]
+[h@"https://raw.githubusercontent.com/soufnow/harbourlight-lab/main/harbourlight-lab/data/OfficeActivity.csv"]
 with (format="csv", ignoreFirstRecord=true)
 | extend TimeGenerated = TimeGenerated + LabShift
 
 .set-or-replace AuditLogs <|
-let LabShift = startofday(now()) - datetime(2026-12-01);
+let LabShift = 7d * toint((startofday(now()) - datetime(2026-12-01)) / 7d);
 externaldata(TimeGenerated:datetime, OperationName:string, InitiatedBy:string, TargetUser:string, Result:string)
-[h@"https://raw.githubusercontent.com/soufnow/harbourlight-lab/main/data/AuditLogs.csv"]
+[h@"https://raw.githubusercontent.com/soufnow/harbourlight-lab/main/harbourlight-lab/data/AuditLogs.csv"]
 with (format="csv", ignoreFirstRecord=true)
 | extend TimeGenerated = TimeGenerated + LabShift
 
 .set-or-replace DeviceProcessEvents <|
-let LabShift = startofday(now()) - datetime(2026-12-01);
+let LabShift = 7d * toint((startofday(now()) - datetime(2026-12-01)) / 7d);
 externaldata(TimeGenerated:datetime, DeviceName:string, AccountName:string, FileName:string, FolderPath:string, ProcessCommandLine:string, InitiatingProcessFileName:string, InitiatingProcessCommandLine:string)
-[h@"https://raw.githubusercontent.com/soufnow/harbourlight-lab/main/data/DeviceProcessEvents.csv"]
+[h@"https://raw.githubusercontent.com/soufnow/harbourlight-lab/main/harbourlight-lab/data/DeviceProcessEvents.csv"]
 with (format="csv", ignoreFirstRecord=true)
 | extend TimeGenerated = TimeGenerated + LabShift
 
 .set-or-replace SecurityEvent <|
-let LabShift = startofday(now()) - datetime(2026-12-01);
+let LabShift = 7d * toint((startofday(now()) - datetime(2026-12-01)) / 7d);
 externaldata(TimeGenerated:datetime, Computer:string, EventID:int, Activity:string, Account:string, LogonType:int, IpAddress:string, NewProcessName:string, CommandLine:string, ParentProcessName:string, TaskName:string)
-[h@"https://raw.githubusercontent.com/soufnow/harbourlight-lab/main/data/SecurityEvent.csv"]
+[h@"https://raw.githubusercontent.com/soufnow/harbourlight-lab/main/harbourlight-lab/data/SecurityEvent.csv"]
 with (format="csv", ignoreFirstRecord=true)
 | extend TimeGenerated = TimeGenerated + LabShift
 
 .set-or-replace DeviceNetworkEvents <|
-let LabShift = startofday(now()) - datetime(2026-12-01);
+let LabShift = 7d * toint((startofday(now()) - datetime(2026-12-01)) / 7d);
 externaldata(TimeGenerated:datetime, DeviceName:string, ActionType:string, LocalIP:string, RemoteIP:string, RemotePort:int, RemoteUrl:string, InitiatingProcessFileName:string)
-[h@"https://raw.githubusercontent.com/soufnow/harbourlight-lab/main/data/DeviceNetworkEvents.csv"]
+[h@"https://raw.githubusercontent.com/soufnow/harbourlight-lab/main/harbourlight-lab/data/DeviceNetworkEvents.csv"]
 with (format="csv", ignoreFirstRecord=true)
 | extend TimeGenerated = TimeGenerated + LabShift
 
 .set-or-replace CommonSecurityLog <|
-let LabShift = startofday(now()) - datetime(2026-12-01);
+let LabShift = 7d * toint((startofday(now()) - datetime(2026-12-01)) / 7d);
 externaldata(TimeGenerated:datetime, DeviceVendor:string, DeviceProduct:string, SourceIP:string, DestinationIP:string, DestinationPort:int, SentBytes:long, ReceivedBytes:long, DeviceAction:string, RequestURL:string)
-[h@"https://raw.githubusercontent.com/soufnow/harbourlight-lab/main/data/CommonSecurityLog.csv"]
+[h@"https://raw.githubusercontent.com/soufnow/harbourlight-lab/main/harbourlight-lab/data/CommonSecurityLog.csv"]
 with (format="csv", ignoreFirstRecord=true)
 | extend TimeGenerated = TimeGenerated + LabShift
 
 .set-or-replace DeviceLogonEvents <|
-let LabShift = startofday(now()) - datetime(2026-12-01);
+let LabShift = 7d * toint((startofday(now()) - datetime(2026-12-01)) / 7d);
 externaldata(TimeGenerated:datetime, DeviceName:string, AccountName:string, LogonType:string, ActionType:string, RemoteIP:string)
-[h@"https://raw.githubusercontent.com/soufnow/harbourlight-lab/main/data/DeviceLogonEvents.csv"]
+[h@"https://raw.githubusercontent.com/soufnow/harbourlight-lab/main/harbourlight-lab/data/DeviceLogonEvents.csv"]
 with (format="csv", ignoreFirstRecord=true)
 | extend TimeGenerated = TimeGenerated + LabShift
 
@@ -86,6 +86,8 @@ with (format="csv", ignoreFirstRecord=true)
 datatable(DrillId:string, AnswerHash:string)
 [
 "1.1", "f05ab264302e0a84e308a59536a06e9f860caf5d6215a4d65fe73f8973039c10",
+"2.1", "e7f6c011776e8db7cd330b54174fd76f7d0216b612387a5ffcfb81e6f0919683",
+"2.2", "922c7954216ccfe7a61def609305ce1dc7c67e225f873f256d30d7a8ee4f404c",
 "3.1", "26d228663f13a88592a12d16cf9587caab0388b262d6d9f126ed62f9333aca94",
 "3.2", "d4779bfb994dba0ca53207b258cdc279c040a829800dad081a2b7e3c92e497d2",
 "3.3", "5cd5e6e836cd713686bd2ccc7a5626db84a4c23f91d00d02eaed726d9f5b7220",
