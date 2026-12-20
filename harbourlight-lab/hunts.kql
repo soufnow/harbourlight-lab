@@ -1,0 +1,33 @@
+// Harbourlight lab - saved hunts from Chapter 9 of 'KQL for SOC Analysts' by Adam Ward
+// Run each function on its own: put your cursor inside it and press Run.
+
+.create-or-alter function with (folder = "Hunts", docstring = "Addresses that failed on many accounts and never succeeded")
+SprayHunt(minFailures:int = 10) {
+    SigninLogs
+    | summarize Accounts = dcount(UserPrincipalName),
+                Failures = countif(ResultType == "50126"),
+                Successes = countif(ResultType == "0")
+        by IPAddress
+    | where Failures >= minFailures and Successes == 0
+}
+
+.create-or-alter function with (folder = "Hunts", docstring = "Find one IP address in every table")
+IpSweep(ip:string) {
+    union
+    (SigninLogs | where IPAddress == ip
+        | project TimeGenerated, Table = "SigninLogs", Detail = strcat(UserPrincipalName, " · ", AppDisplayName, " · result ", ResultType)),
+    (UrlClickEvents | where IPAddress == ip
+        | project TimeGenerated, Table = "UrlClickEvents", Detail = strcat(AccountUpn, " clicked ", Url)),
+    (OfficeActivity | where ClientIP == ip
+        | project TimeGenerated, Table = "OfficeActivity", Detail = strcat(UserId, " · ", Operation)),
+    (EmailEvents | where SenderIPv4 == ip
+        | project TimeGenerated, Table = "EmailEvents", Detail = strcat("to ", RecipientEmailAddress, ": ", Subject)),
+    (DeviceNetworkEvents | where RemoteIP == ip or LocalIP == ip
+        | project TimeGenerated, Table = "DeviceNetworkEvents", Detail = strcat(DeviceName, " → ", RemoteIP, ":", RemotePort, " ", RemoteUrl)),
+    (CommonSecurityLog | where SourceIP == ip or DestinationIP == ip
+        | project TimeGenerated, Table = "CommonSecurityLog", Detail = strcat(SourceIP, " → ", DestinationIP, " ", RequestURL, " (", SentBytes, " bytes sent)")),
+    (DeviceLogonEvents | where RemoteIP == ip
+        | project TimeGenerated, Table = "DeviceLogonEvents", Detail = strcat(DeviceName, " · ", AccountName, " · ", LogonType)),
+    (SecurityEvent | where IpAddress == ip
+        | project TimeGenerated, Table = "SecurityEvent", Detail = strcat(Computer, " · event ", EventID))
+}
