@@ -9,6 +9,9 @@ You are the newest analyst in the security team at Harbourlight Logistics, a (co
 | File | What it is |
 | --- | --- |
 | `setup.kql` | Paste into Azure Data Explorer and press **Run**. It builds every table, the answer checker and your score. |
+| `hunts.kql` | The saved hunts from Chapter 9 (`SprayHunt`, `IpSweep`). Run each function once. |
+| `detections.kql` | The eight detection rules from Chapter 16. Paste it all, select all, press **Run**. |
+| `hunting-library.kql` | The 100 hunting queries from Chapter 17. Put your cursor in one and press **Run**. |
 | `data/*.csv` | The 11 log tables (about 126,000 rows) |
 | `generator/` | The Python scripts that created the data. The fixed seed means everyone gets identical rows. |
 
@@ -17,7 +20,7 @@ You are the newest analyst in the security team at Harbourlight Logistics, a (co
 1. Go to **dataexplorer.azure.com** and sign in with any free Microsoft account.
 2. Open **My cluster** and select **Create cluster**. No credit card is needed.
 3. Create a database called `Harbourlight`.
-4. Paste the whole of `setup.kql` into the query window, then press **Run**.
+4. Paste the whole of `setup.kql` into the query window, select all of it, then press **Run**. It's safe to run again at any time, and your score is kept.
 5. Check that it worked by running `SigninLogs | count`. You should see **8237**.
 
 ## Is any of this real?
