@@ -121,7 +121,12 @@ datatable(DrillId:string, AnswerHash:string)
 "11.2", "4e07408562bedb8b60ce05c1decfe3ad16b72230967de01f640b7e4729b49fce",
 "11.3", "8a18b50c82b3bb726ea48d5cfddf0e3282b788b60b0a54bc1788f9a027998fd8",
 "11.4", "c837649cce43f2729138e72cc315207057ac82599a59be72765a477f22d14a54",
-"11.5", "5feceb66ffc86f38d952786c6d696c79c2dbc239dd4e91b46729d73a27fb57e9"
+"11.5", "5feceb66ffc86f38d952786c6d696c79c2dbc239dd4e91b46729d73a27fb57e9",
+"12.1", "ba605fcb96d0c7277dbe38b5eaa0ed122e42d30e4fb4af0e01404027ae02239d",
+"12.2", "795f666214832d098bc18c07f9a8354abf328651428aed65944086bad315cfd4",
+"12.3", "ef2d127de37b942baad06145e54b0c619a1f22327b2ebbcfbec78f5564afe39d",
+"12.4", "845fe3f3c74a4d38f22245412390e8b497b3fd4a1455e41400375dcf3ee6eb7a",
+"12.5", "7902699be42c8a8e46fbbb4501726517e86b22c56a189f7625a6da49081b2451"
 ]
 
 .create-merge table Progress (DrillId:string, Result:string, CheckedAt:datetime)
@@ -129,7 +134,7 @@ datatable(DrillId:string, AnswerHash:string)
 .create-or-alter function with (docstring="Check a drill answer: CheckDrill('3.1', 'your answer')") CheckDrill(drill:string, answer:string) {
 Answers
 | where DrillId == drill
-| extend Result = iff(AnswerHash == hash_sha256(tolower(trim(@"\s+", answer))), "Correct", "Not yet - try again")
+| extend Result = iff(AnswerHash == hash_sha256(tolower(trim(@"\s+", replace_string(answer, ",", "")))), "Correct", "Not yet - try again")
 | project DrillId, Result, CheckedAt = now()
 }
 
