@@ -1,0 +1,86 @@
+// Harbourlight lab - detection rules from Chapter 16 of 'KQL for SOC Analysts' by Adam Ward
+// Paste this whole file into your cluster, select the database 'Harbourlight', and press Run.
+// It saves eight rules as functions in a "Detections" folder. Safe to run again at any time.
+// Every rule returns the same five columns: AlertTime, Rule, Severity, Entity, Detail.
+// There are no blank lines in this file on purpose: the editor runs everything between blank lines as one block.
+.execute database script <|
+.create-or-alter function with (folder = "Detections", docstring = "MFA fatigue: several MFA denials then an approval, same user and address, same hour")
+DetectMfaFatigue(minDenied:int = 3) {
+    SigninLogs
+    | where ResultType in ("500121", "0")
+    | summarize Denied = countif(ResultType == "500121"), Approved = countif(ResultType == "0"),
+                AlertTime = max(TimeGenerated)
+        by UserPrincipalName, IPAddress, bin(TimeGenerated, 1h)
+    | where Denied >= minDenied and Approved >= 1
+    | project AlertTime, Rule = "MFA fatigue", Severity = "High", Entity = UserPrincipalName,
+              Detail = strcat(Denied, " MFA denials, then approved, from ", IPAddress)
+}
+.create-or-alter function with (folder = "Detections", docstring = "A user signs in successfully from a country they have never used before")
+DetectNewCountrySignin(learningDays:int = 7) {
+    let LabStart = toscalar(SigninLogs | summarize min(TimeGenerated));
+    let ApprovedTravel = datatable(UserPrincipalName:string, Location:string) [
+        "tom.hughes@harbourlight.example", "ES"
+    ];
+    SigninLogs
+    | where ResultType == "0"
+    | summarize arg_min(TimeGenerated, IPAddress) by UserPrincipalName, Location
+    | where TimeGenerated > LabStart + learningDays * 1d
+    | join kind=leftanti ApprovedTravel on UserPrincipalName, Location
+    | project AlertTime = TimeGenerated, Rule = "Sign-in from a new country", Severity = "Medium",
+              Entity = UserPrincipalName, Detail = strcat("First sign-in from ", Location, " (", IPAddress, ")")
+}
+.create-or-alter function with (folder = "Detections", docstring = "An inbox rule forwards or redirects mail outside the company")
+DetectInboxForwardOut() {
+    OfficeActivity
+    | where Operation in ("New-InboxRule", "Set-InboxRule")
+    | mv-expand Param = parse_json(Parameters)
+    | where tostring(Param.Name) in ("ForwardTo", "RedirectTo", "ForwardAsAttachmentTo")
+    | extend Target = tostring(Param.Value)
+    | where Target !endswith "@harbourlight.example"
+    | project AlertTime = TimeGenerated, Rule = "Inbox rule forwards mail outside", Severity = "High",
+              Entity = UserId, Detail = strcat("Forwards to ", Target, " (rule set from ", ClientIP, ")")
+}
+.create-or-alter function with (folder = "Detections", docstring = "Several different discovery tools run by one account on one device within 15 minutes")
+DetectDiscoveryBurst(minTools:int = 3) {
+    let DiscoveryTools = dynamic(["whoami.exe", "net.exe", "nltest.exe", "ipconfig.exe", "systeminfo.exe", "tasklist.exe", "quser.exe"]);
+    DeviceProcessEvents
+    | where FileName in~ (DiscoveryTools)
+    | summarize Tools = dcount(FileName), ToolList = make_set(FileName), AlertTime = max(TimeGenerated)
+        by DeviceName, AccountName, bin(TimeGenerated, 15m)
+    | where Tools >= minTools
+    | project AlertTime, Rule = "Burst of discovery commands", Severity = "High",
+              Entity = strcat(AccountName, " on ", DeviceName), Detail = strcat(Tools, " tools: ", strcat_array(ToolList, ", "))
+}
+.create-or-alter function with (folder = "Detections", docstring = "Anyone outside the IT allowlist logs on to a server")
+DetectServerLogonOutsideIT() {
+    let Servers = dynamic(["HL-DC01", "HL-APP01", "HL-FS01"]);
+    let ITAdmins = dynamic(["nkhan"]);
+    DeviceLogonEvents
+    | where DeviceName in (Servers) and AccountName !in (ITAdmins)
+    | project AlertTime = TimeGenerated, Rule = "Server logon outside IT", Severity = "High",
+              Entity = strcat(AccountName, " on ", DeviceName), Detail = strcat(LogonType, " logon from ", RemoteIP)
+}
+.create-or-alter function with (folder = "Detections", docstring = "A scheduled task was created (Windows event 4698)")
+DetectNewScheduledTask() {
+    SecurityEvent
+    | where EventID == 4698
+    | project AlertTime = TimeGenerated, Rule = "Scheduled task created", Severity = "Medium",
+              Entity = strcat(Account, " on ", Computer), Detail = strcat("Task ", TaskName)
+}
+.create-or-alter function with (folder = "Detections", docstring = "A server sends data to an outside destination it has never used before")
+DetectNewServerDestination(learningDays:int = 7) {
+    let LabStart = toscalar(CommonSecurityLog | summarize min(TimeGenerated));
+    CommonSecurityLog
+    | where SourceIP startswith "10.20."
+    | summarize arg_min(TimeGenerated, SentBytes) by SourceIP, RequestURL
+    | where TimeGenerated > LabStart + learningDays * 1d
+    | project AlertTime = TimeGenerated, Rule = "Server uses a new destination", Severity = "High",
+              Entity = SourceIP, Detail = strcat(RequestURL, " · sent ", format_bytes(SentBytes, 1))
+}
+.create-or-alter function with (folder = "Detections", docstring = "A Windows security log was cleared (event 1102)")
+DetectAuditLogCleared() {
+    SecurityEvent
+    | where EventID == 1102
+    | project AlertTime = TimeGenerated, Rule = "Security log cleared", Severity = "High",
+              Entity = strcat(Account, " on ", Computer), Detail = Activity
+}
