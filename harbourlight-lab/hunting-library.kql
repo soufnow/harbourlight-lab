@@ -1,0 +1,750 @@
+// Harbourlight lab - the 100-query hunting library from Chapter 17 of 'KQL for SOC Analysts' by Adam Ward
+// Each query is separate. Put your cursor inside one and press Run (the editor runs the block between blank lines).
+// In Microsoft Sentinel, replace the 'LabStart' lines with a time filter such as: | where TimeGenerated > ago(14d)
+
+// ===== Know your environment =====
+
+// H001 · Sign-ins per day · — · SigninLogs
+// The daily rhythm of sign-ins. Weekends and holidays should dip; spikes deserve a look.
+SigninLogs
+| summarize SignIns = count(), Users = dcount(UserPrincipalName) by Day = bin(TimeGenerated, 1d)
+| sort by Day asc
+
+// H002 · Apps people sign in to · — · SigninLogs
+// Which applications are used, and by how many people. A rarely used app with one new user is worth checking.
+SigninLogs
+| summarize SignIns = count(), Users = dcount(UserPrincipalName) by AppDisplayName
+| sort by SignIns desc
+
+// H003 · Countries users sign in from · — · SigninLogs
+// Where sign-ins come from, with success and failure counts.
+SigninLogs
+| summarize SignIns = count(), Users = dcount(UserPrincipalName), Failures = countif(ResultType != "0") by Location
+| sort by SignIns desc
+
+// H004 · Browsers and tools signing in · — · SigninLogs
+// Every user agent seen. Scripts and unusual operating systems stand out at the bottom.
+SigninLogs
+| summarize SignIns = count(), Users = dcount(UserPrincipalName) by UserAgent
+| sort by SignIns asc
+
+// H005 · When computers are busy · — · DeviceProcessEvents
+// Process starts by hour of day (UTC). Learn the normal shape so odd hours stand out.
+DeviceProcessEvents
+| summarize Processes = count() by Hour = hourofday(TimeGenerated)
+| sort by Hour asc
+
+// H006 · Programs across the estate · — · DeviceProcessEvents
+// How often each program runs and on how many devices. The rarest are at the top.
+DeviceProcessEvents
+| summarize Runs = count(), Devices = dcount(DeviceName) by FileName
+| sort by Runs asc
+
+// H007 · Parent and child programs · — · DeviceProcessEvents
+// Which program starts which. Office or browsers starting shells is a classic warning sign.
+DeviceProcessEvents
+| summarize Runs = count() by InitiatingProcessFileName, FileName
+| sort by Runs asc
+
+// H008 · Where the company's traffic goes · — · CommonSecurityLog
+// Outside destinations by connections and data sent.
+CommonSecurityLog
+| summarize Connections = count(), Sent = sum(SentBytes), Devices = dcount(SourceIP) by RequestURL
+| extend Sent = format_bytes(Sent, 1)
+| sort by Connections desc
+
+// H009 · Who sends us email · — · EmailEvents
+// Sender domains with delivered and junked counts.
+EmailEvents
+| summarize Emails = count(), Delivered = countif(DeliveryAction == "Delivered"), Junked = countif(DeliveryAction == "Junked") by SenderFromDomain
+| sort by Emails desc
+
+// H010 · Who uses Remote Desktop · — · DeviceLogonEvents
+// Every remote-desktop logon by account and source address.
+DeviceLogonEvents
+| where LogonType == "RemoteInteractive"
+| summarize Logons = count(), Devices = make_set(DeviceName) by AccountName, RemoteIP
+
+// ===== Initial access =====
+
+// H011 · Look-alike sender domains · T1566 · EmailEvents
+// Outside domains that borrow the company's name or initials.
+EmailEvents
+| where SenderFromDomain != "harbourlight.example"
+| where SenderFromDomain has "harbourlight" or SenderFromDomain startswith "hl-" or SenderFromDomain startswith "hl."
+| summarize Emails = count(), Recipients = dcount(RecipientEmailAddress), First = min(TimeGenerated) by SenderFromDomain
+
+// H012 · New sender domains · T1566 · EmailEvents
+// Domains that first emailed the company after the learning period.
+let LabStart = toscalar(SigninLogs | summarize min(TimeGenerated));
+EmailEvents
+| summarize First = min(TimeGenerated), Emails = count(), Recipients = dcount(RecipientEmailAddress) by SenderFromDomain
+| where First > LabStart + 7d
+
+// H013 · One sender, many recipients, fast · T1566 · EmailEvents
+// Ten or more people emailed by one outside address within ten minutes.
+EmailEvents
+| where SenderFromDomain != "harbourlight.example"
+| summarize Recipients = dcount(RecipientEmailAddress), Subjects = make_set(Subject, 3) by SenderFromAddress, bin(TimeGenerated, 10m)
+| where Recipients >= 10
+
+// H014 · Money-themed subjects from outside · T1566 · EmailEvents
+// Invoice, payment and bank-detail lures from outside senders that were delivered.
+EmailEvents
+| where SenderFromDomain != "harbourlight.example" and DeliveryAction == "Delivered"
+| where Subject has_any ("invoice", "payment", "overdue", "remittance", "bank details")
+| summarize Emails = count(), Recipients = dcount(RecipientEmailAddress) by SenderFromDomain, Subject
+
+// H015 · Links from new domains that were delivered · T1566.002 · EmailEvents, EmailUrlInfo
+// Delivered emails carrying links to domains first seen after the learning period.
+let LabStart = toscalar(SigninLogs | summarize min(TimeGenerated));
+let NewDomains = EmailUrlInfo | summarize First = min(TimeGenerated) by UrlDomain | where First > LabStart + 7d;
+EmailUrlInfo
+| join kind=inner NewDomains on UrlDomain
+| join kind=inner (EmailEvents | where DeliveryAction == "Delivered") on NetworkMessageId
+| summarize Emails = dcount(NetworkMessageId), Recipients = dcount(RecipientEmailAddress) by UrlDomain
+
+// H016 · Clicks by link domain · T1204.001 · UrlClickEvents
+// How many people clicked links on each domain. Rare domains with clicks come first.
+UrlClickEvents
+| extend Domain = tostring(parse_url(Url).Host)
+| summarize Clicks = count(), Users = dcount(AccountUpn) by Domain
+| sort by Clicks asc
+
+// H017 · Quick clicks on mail from rare senders · T1204.001 · EmailEvents, UrlClickEvents
+// Links clicked within an hour of arriving, from outside domains that sent fewer than 50 emails all month.
+let RareDomains = EmailEvents | summarize Emails = count() by SenderFromDomain | where Emails < 50;
+EmailEvents
+| where SenderFromDomain != "harbourlight.example" and SenderFromDomain in ((RareDomains | project SenderFromDomain))
+| join kind=inner UrlClickEvents on NetworkMessageId
+| extend MinutesToClick = datetime_diff("minute", TimeGenerated1, TimeGenerated)
+| where MinutesToClick between (0 .. 60)
+| project Received = TimeGenerated, AccountUpn, SenderFromDomain, Subject, MinutesToClick
+
+// H018 · Rare domains clicked by more than one person · T1204.001 · UrlClickEvents
+// Small domains that several people clicked: a sign of a campaign, not a one-off.
+UrlClickEvents
+| extend Domain = tostring(parse_url(Url).Host)
+| summarize Clicks = count(), Users = dcount(AccountUpn) by Domain
+| where Users >= 2 and Clicks < 20
+
+// H019 · Sign-in from a new address soon after a click · T1078 · UrlClickEvents, SigninLogs
+// A user clicks a link, and within three hours their account signs in from an address it has never used (after the learning period).
+let LabStart = toscalar(SigninLogs | summarize min(TimeGenerated));
+let FirstSeenIP = SigninLogs | where ResultType == "0" | summarize FirstUse = min(TimeGenerated) by UserPrincipalName, IPAddress;
+UrlClickEvents
+| project ClickTime = TimeGenerated, UserPrincipalName = AccountUpn
+| join kind=inner FirstSeenIP on UserPrincipalName
+| where FirstUse between (ClickTime .. ClickTime + 3h) and FirstUse > LabStart + 7d
+| project ClickTime, UserPrincipalName, IPAddress, FirstUse
+
+// H020 · Remote access sign-ins from abroad · T1133 · SigninLogs
+// Successful sign-ins to the remote desktop gateway from outside the UK.
+SigninLogs
+| where AppDisplayName has "Gateway" and ResultType == "0" and Location != "GB"
+| project TimeGenerated, UserPrincipalName, IPAddress, Location, UserAgent
+
+// ===== Credential access =====
+
+// H021 · Password spray · T1110.003 · SigninLogs
+// One address failing against many accounts and never succeeding.
+SigninLogs
+| summarize Accounts = dcount(UserPrincipalName), Failures = countif(ResultType == "50126"), Successes = countif(ResultType == "0") by IPAddress
+| where Failures >= 10 and Accounts >= 10 and Successes == 0
+
+// H022 · Brute force on one account · T1110.001 · SigninLogs
+// Ten or more wrong passwords for one account in an hour.
+SigninLogs
+| where ResultType == "50126"
+| summarize Failures = count(), Addresses = make_set(IPAddress) by UserPrincipalName, bin(TimeGenerated, 1h)
+| where Failures >= 10
+
+// H023 · Account lockouts · T1110 · SigninLogs
+// Every lockout, by user. Several in a row can mean someone is guessing.
+SigninLogs
+| where ResultType == "50053"
+| summarize Lockouts = count(), First = min(TimeGenerated), Addresses = make_set(IPAddress) by UserPrincipalName
+
+// H024 · Failures, then success · T1110 · SigninLogs
+// Five or more failures followed by a success, same user and address, same hour.
+SigninLogs
+| summarize Failures = countif(ResultType in ("50126", "500121")), Successes = countif(ResultType == "0") by UserPrincipalName, IPAddress, bin(TimeGenerated, 1h)
+| where Failures >= 5 and Successes >= 1
+
+// H025 · MFA denials · T1621 · SigninLogs
+// Every sign-in where the MFA step failed or was denied.
+SigninLogs
+| where ResultType == "500121"
+| project TimeGenerated, UserPrincipalName, IPAddress, Location, AppDisplayName
+
+// H026 · MFA fatigue · T1621 · SigninLogs
+// Three or more MFA denials, then an approval, same user and address, same hour.
+SigninLogs
+| where ResultType in ("500121", "0")
+| summarize Denied = countif(ResultType == "500121"), Approved = countif(ResultType == "0") by UserPrincipalName, IPAddress, bin(TimeGenerated, 1h)
+| where Denied >= 3 and Approved >= 1
+
+// H027 · Single-factor sign-ins · T1078 · SigninLogs
+// Sign-ins that did not use MFA, by user and address.
+SigninLogs
+| where AuthenticationRequirement == "singleFactorAuthentication"
+| summarize SignIns = count(), Successes = countif(ResultType == "0") by UserPrincipalName, IPAddress
+
+// H028 · Scripts and tools signing in · T1110 · SigninLogs
+// Sign-ins from scripting tools rather than browsers or apps.
+SigninLogs
+| where UserAgent has_any ("python", "curl", "powershell", "go-http", "okhttp", "wget")
+| summarize SignIns = count(), Accounts = dcount(UserPrincipalName), Successes = countif(ResultType == "0") by IPAddress, UserAgent
+
+// H029 · Windows failed logons by account · T1110 · SecurityEvent
+// Accounts with the most failed Windows logons (event 4625).
+SecurityEvent
+| where EventID == 4625
+| summarize Failures = count(), Computers = dcount(Computer) by Account
+| sort by Failures desc
+| take 10
+
+// H030 · Security info added after a sign-in from abroad · T1098.005 · AuditLogs, SigninLogs
+// Users who registered new MFA details after signing in from outside the UK.
+let Abroad = SigninLogs | where ResultType == "0" and Location != "GB" | summarize FirstAbroad = min(TimeGenerated) by UserPrincipalName;
+AuditLogs
+| where OperationName == "Register security info"
+| join kind=inner (Abroad | project TargetUser = UserPrincipalName, FirstAbroad) on TargetUser
+| where TimeGenerated > FirstAbroad
+| project TimeGenerated, TargetUser, InitiatedBy, FirstAbroad
+
+// ===== Persistence =====
+
+// H031 · New inbox rules · T1564.008 · OfficeActivity
+// Every inbox rule created, with its settings.
+OfficeActivity
+| where Operation in ("New-InboxRule", "Set-InboxRule")
+| project TimeGenerated, UserId, ClientIP, Parameters
+
+// H032 · Inbox rules that forward outside · T1114.003 · OfficeActivity
+// Rules forwarding or redirecting mail to an outside address.
+OfficeActivity
+| where Operation in ("New-InboxRule", "Set-InboxRule")
+| mv-expand Param = parse_json(Parameters)
+| where tostring(Param.Name) in ("ForwardTo", "RedirectTo", "ForwardAsAttachmentTo")
+| where tostring(Param.Value) !endswith "@harbourlight.example"
+| project TimeGenerated, UserId, ClientIP, ForwardsTo = tostring(Param.Value)
+
+// H033 · Inbox rules that hide mail · T1564.008 · OfficeActivity
+// Rules that mark mail as read, delete it or move it out of sight.
+OfficeActivity
+| where Operation in ("New-InboxRule", "Set-InboxRule")
+| mv-expand Param = parse_json(Parameters)
+| where tostring(Param.Name) in ("MarkAsRead", "DeleteMessage", "MoveToFolder")
+| project TimeGenerated, UserId, ClientIP, Setting = tostring(Param.Name), Value = tostring(Param.Value)
+
+// H034 · Scheduled tasks created · T1053.005 · SecurityEvent
+// Every scheduled task created (event 4698), by account and computer.
+SecurityEvent
+| where EventID == 4698
+| project TimeGenerated, Computer, Account, TaskName
+
+// H035 · schtasks /create command lines · T1053.005 · DeviceProcessEvents
+// Scheduled tasks created from the command line, with the full command.
+DeviceProcessEvents
+| where FileName =~ "schtasks.exe" and ProcessCommandLine has "/create"
+| project TimeGenerated, DeviceName, AccountName, InitiatingProcessFileName, ProcessCommandLine
+
+// H036 · Tasks set to run as SYSTEM · T1053.005 · DeviceProcessEvents
+// Scheduled tasks created to run with the highest rights, with schedule and command split out.
+DeviceProcessEvents
+| where FileName =~ "schtasks.exe" and ProcessCommandLine has "/ru SYSTEM"
+| parse ProcessCommandLine with * '/tn "' TaskName '" /tr "' TaskCommand '" /sc ' Schedule ' /st ' StartTime ' /ru ' RunAs
+| project TimeGenerated, DeviceName, AccountName, TaskName, Schedule, StartTime, TaskCommand
+
+// H037 · Security info registrations · T1098.005 · AuditLogs
+// Users registering MFA methods, most first. Several in a short time can mean an attacker adding their own phone.
+AuditLogs
+| where OperationName == "Register security info"
+| summarize Registrations = count(), Last = max(TimeGenerated) by TargetUser
+| sort by Registrations desc
+
+// H038 · Group membership additions · T1098 · AuditLogs
+// Who added whom to groups, by person doing the adding.
+AuditLogs
+| where OperationName == "Add member to group"
+| summarize Additions = count(), People = dcount(TargetUser) by InitiatedBy
+
+// ===== Privilege escalation =====
+
+// H039 · Password resets done to someone else · T1098 · AuditLogs
+// Password resets where the person resetting isn't the account owner.
+AuditLogs
+| where OperationName == "Reset user password" and InitiatedBy != TargetUser
+| summarize Resets = count(), Accounts = dcount(TargetUser) by InitiatedBy
+
+// H040 · Group changes by anyone outside IT · T1098 · AuditLogs
+// Group membership changes not made by the IT admin.
+AuditLogs
+| where OperationName == "Add member to group" and InitiatedBy != "nadia.khan@harbourlight.example"
+| project TimeGenerated, InitiatedBy, TargetUser
+
+// H041 · Account changes outside working hours · T1098 · AuditLogs
+// Directory changes before 07:00 or after 19:00 UTC, or at weekends.
+AuditLogs
+| where hourofday(TimeGenerated) < 7 or hourofday(TimeGenerated) >= 19 or dayofweek(TimeGenerated) in (0d, 6d)
+| project TimeGenerated, OperationName, InitiatedBy, TargetUser
+
+// H042 · SYSTEM programs started by PowerShell · T1068 · DeviceProcessEvents
+// Programs running as SYSTEM whose parent was PowerShell rather than a service.
+DeviceProcessEvents
+| where AccountName == "SYSTEM" and InitiatingProcessFileName =~ "powershell.exe"
+| project TimeGenerated, DeviceName, FileName, ProcessCommandLine
+
+// H043 · One account on many devices in a day · T1078 · DeviceLogonEvents
+// Accounts that logged on to three or more different devices in one day.
+DeviceLogonEvents
+| summarize Devices = dcount(DeviceName), DeviceList = make_set(DeviceName) by AccountName, Day = bin(TimeGenerated, 1d)
+| where Devices >= 3
+
+// ===== Defense evasion =====
+
+// H044 · Encoded PowerShell, any spelling · T1027 · DeviceProcessEvents
+// PowerShell with an encoded command, short or long form, outside known service accounts.
+DeviceProcessEvents
+| where ProcessCommandLine has_any ("-enc", "-EncodedCommand", "-e ", "-ec ")
+| where AccountName != "SYSTEM"
+| project TimeGenerated, DeviceName, AccountName, ProcessCommandLine
+
+// H045 · Decode encoded PowerShell · T1027 · DeviceProcessEvents
+// Every encoded command, decoded, grouped so the routine ones collapse into one row.
+DeviceProcessEvents
+| where ProcessCommandLine has_any ("-enc", "-EncodedCommand")
+| extend Encoded = extract(@"-(?:enc|EncodedCommand) ([A-Za-z0-9+/=]+)", 1, ProcessCommandLine)
+| extend Decoded = replace_string(base64_decode_tostring(Encoded), "\0", "")
+| summarize Runs = count(), Devices = make_set(DeviceName), Accounts = make_set(AccountName) by Decoded
+
+// H046 · Hidden-window PowerShell · T1564.003 · DeviceProcessEvents
+// PowerShell told to open no window.
+DeviceProcessEvents
+| where FileName =~ "powershell.exe" and ProcessCommandLine has_any ("-w hidden", "-WindowStyle Hidden", "-win hidden")
+| project TimeGenerated, DeviceName, AccountName, InitiatingProcessFileName, ProcessCommandLine
+
+// H047 · PowerShell skipping safety settings · T1059.001 · DeviceProcessEvents
+// PowerShell run with -nop or -ExecutionPolicy Bypass, by account and parent.
+DeviceProcessEvents
+| where FileName =~ "powershell.exe" and ProcessCommandLine has_any ("-nop", "-NoProfile", "Bypass")
+| summarize Runs = count(), Devices = dcount(DeviceName) by AccountName, InitiatingProcessFileName
+
+// H048 · Security log cleared · T1070.001 · SecurityEvent
+// Every time a Windows security log was cleared (event 1102).
+SecurityEvent
+| where EventID == 1102
+| project TimeGenerated, Computer, Account
+
+// H049 · Programs running from unusual folders · T1036.005 · DeviceProcessEvents
+// Programs started from folders where software isn't normally installed.
+DeviceProcessEvents
+| where FolderPath has_any (@"\ProgramData\", @"\Users\Public\", @"\AppData\Local\Temp\", @"\Windows\Temp\")
+| project TimeGenerated, DeviceName, AccountName, FolderPath, ProcessCommandLine
+
+// H050 · System program names in the wrong place · T1036.005 · DeviceProcessEvents
+// Windows program names running from outside the Windows folder: a common disguise.
+DeviceProcessEvents
+| where FileName in~ ("svchost.exe", "conhost.exe", "lsass.exe", "services.exe", "explorer.exe", "csrss.exe")
+| where FolderPath !startswith @"C:\Windows\"
+| project TimeGenerated, DeviceName, AccountName, FileName, FolderPath
+
+// H051 · Tasks named like trusted software · T1036.004 · SecurityEvent
+// New scheduled tasks whose names borrow Microsoft or update-style words.
+SecurityEvent
+| where EventID == 4698 and TaskName matches regex @"(?i)onedrive|microsoft|windows|update|office|edge"
+| project TimeGenerated, Computer, Account, TaskName
+
+// H052 · PowerShell that downloads · T1105 · DeviceProcessEvents
+// PowerShell command lines that fetch something from the web, including inside decoded commands.
+DeviceProcessEvents
+| where FileName =~ "powershell.exe" or ProcessCommandLine has "powershell"
+| extend Decoded = replace_string(base64_decode_tostring(extract(@"-(?:enc|EncodedCommand) ([A-Za-z0-9+/=]+)", 1, ProcessCommandLine)), "\0", "")
+| where strcat(ProcessCommandLine, " ", Decoded) has_any ("DownloadString", "DownloadFile", "WebClient", "Invoke-WebRequest", "iwr ", "Start-BitsTransfer")
+| project TimeGenerated, DeviceName, AccountName, Decoded, ProcessCommandLine
+
+// H053 · Rarely used Windows tools attackers love · T1218 · DeviceProcessEvents
+// Built-in tools often abused to run or download code. In a quiet estate, any hit is worth reading.
+DeviceProcessEvents
+| where FileName in~ ("certutil.exe", "bitsadmin.exe", "mshta.exe", "rundll32.exe", "regsvr32.exe", "wmic.exe", "cscript.exe", "wscript.exe")
+| summarize Runs = count(), Devices = make_set(DeviceName), Example = any(ProcessCommandLine) by FileName
+
+// ===== Discovery =====
+
+// H054 · Discovery tools run · T1082 · DeviceProcessEvents
+// Every run of a common discovery tool, by device and account.
+let DiscoveryTools = dynamic(["whoami.exe", "net.exe", "net1.exe", "nltest.exe", "ipconfig.exe",
+    "systeminfo.exe", "tasklist.exe", "quser.exe", "arp.exe", "nslookup.exe"]);
+DeviceProcessEvents
+| where FileName in~ (DiscoveryTools)
+| summarize Runs = count(), Tools = make_set(FileName), First = min(TimeGenerated) by DeviceName, AccountName
+
+// H055 · Burst of discovery tools · T1082 · DeviceProcessEvents
+// Three or more different discovery tools by one account on one device in 15 minutes.
+let DiscoveryTools = dynamic(["whoami.exe", "net.exe", "net1.exe", "nltest.exe", "ipconfig.exe",
+    "systeminfo.exe", "tasklist.exe", "quser.exe", "arp.exe", "nslookup.exe"]);
+DeviceProcessEvents
+| where FileName in~ (DiscoveryTools)
+| summarize Tools = dcount(FileName), ToolList = make_set(FileName) by DeviceName, AccountName, bin(TimeGenerated, 15m)
+| where Tools >= 3
+
+// H056 · Looking for the admins · T1069.002 · DeviceProcessEvents
+// Commands that list powerful groups such as Domain Admins.
+DeviceProcessEvents
+| where (FileName in~ ("net.exe", "net1.exe") and ProcessCommandLine has_any ("group", "localgroup"))
+    or ProcessCommandLine has_any ("Domain Admins", "Enterprise Admins", "Get-ADGroupMember")
+| project TimeGenerated, DeviceName, AccountName, ProcessCommandLine
+
+// H057 · Looking for domain controllers · T1018 · DeviceProcessEvents
+// Commands that list the servers holding every account.
+DeviceProcessEvents
+| where ProcessCommandLine has_any ("/dclist", "/dsgetdc", "domain_trusts", "Get-ADDomainController")
+| project TimeGenerated, DeviceName, AccountName, ProcessCommandLine
+
+// H058 · Looking for shared folders · T1135 · DeviceProcessEvents
+// Commands that list shares on other computers.
+DeviceProcessEvents
+| where (FileName in~ ("net.exe", "net1.exe") and ProcessCommandLine has_any ("view", "share"))
+    or ProcessCommandLine has "Get-SmbShare"
+| project TimeGenerated, DeviceName, AccountName, ProcessCommandLine
+
+// H059 · Who am I, and what can I do? · T1033 · DeviceProcessEvents
+// whoami runs, especially /all and /priv, which list rights.
+DeviceProcessEvents
+| where FileName =~ "whoami.exe"
+| project TimeGenerated, DeviceName, AccountName, InitiatingProcessFileName, ProcessCommandLine
+
+// H060 · Discovery started by a script or shell · T1059 · DeviceProcessEvents
+// Discovery tools whose parent was PowerShell or the command prompt, rather than a person at the desktop.
+let DiscoveryTools = dynamic(["whoami.exe", "net.exe", "net1.exe", "nltest.exe", "ipconfig.exe",
+    "systeminfo.exe", "tasklist.exe", "quser.exe", "arp.exe", "nslookup.exe"]);
+DeviceProcessEvents
+| where FileName in~ (DiscoveryTools) and InitiatingProcessFileName in~ ("powershell.exe", "cmd.exe", "pwsh.exe")
+| project TimeGenerated, DeviceName, AccountName, InitiatingProcessFileName, ProcessCommandLine
+
+// H061 · Discovery by accounts outside IT · T1082 · DeviceProcessEvents
+// Discovery tools run by anyone not on the IT allowlist.
+let DiscoveryTools = dynamic(["whoami.exe", "net.exe", "net1.exe", "nltest.exe", "ipconfig.exe",
+    "systeminfo.exe", "tasklist.exe", "quser.exe", "arp.exe", "nslookup.exe"]);
+let ITAdmins = dynamic(["nkhan"]);
+DeviceProcessEvents
+| where FileName in~ (DiscoveryTools) and AccountName !in (ITAdmins) and AccountName != "SYSTEM"
+| summarize Runs = count(), Tools = make_set(FileName) by DeviceName, AccountName
+
+// ===== Lateral movement =====
+
+// H062 · Remote Desktop logons · T1021.001 · DeviceLogonEvents
+// Every remote-desktop logon, newest first.
+DeviceLogonEvents
+| where LogonType == "RemoteInteractive"
+| project TimeGenerated, DeviceName, AccountName, RemoteIP
+| sort by TimeGenerated desc
+
+// H063 · Server logons outside IT · T1021.001 · DeviceLogonEvents
+// Anyone not on the IT allowlist logging on to a server.
+let Servers = dynamic(["HL-DC01", "HL-APP01", "HL-FS01"]);
+let ITAdmins = dynamic(["nkhan"]);
+DeviceLogonEvents
+| where DeviceName in (Servers) and AccountName !in (ITAdmins)
+| project TimeGenerated, DeviceName, AccountName, LogonType, RemoteIP
+
+// H064 · First-time account and device pairs · T1021 · DeviceLogonEvents
+// Remote logons by an account to a device it had never logged on to before, after the learning period.
+let LabStart = toscalar(SigninLogs | summarize min(TimeGenerated));
+DeviceLogonEvents
+| where LogonType == "RemoteInteractive"
+| summarize First = min(TimeGenerated), Logons = count() by AccountName, DeviceName
+| where First > LabStart + 7d
+
+// H065 · Workstations connecting to servers · T1021.001 · DeviceLogonEvents
+// Remote logons to servers that came from the office workstation network (10.10.x.x), apart from IT.
+let Servers = dynamic(["HL-DC01", "HL-APP01", "HL-FS01"]);
+let ITAdmins = dynamic(["nkhan"]);
+DeviceLogonEvents
+| where DeviceName in (Servers) and RemoteIP startswith "10.10." and AccountName !in (ITAdmins)
+| project TimeGenerated, DeviceName, AccountName, RemoteIP
+
+// H066 · Remote Desktop in the Windows log · T1021.001 · SecurityEvent
+// Logon type 10 (Remote Desktop) in event 4624, by account and computer.
+SecurityEvent
+| where EventID == 4624 and LogonType == 10
+| summarize Logons = count(), Sources = make_set(IpAddress) by Account, Computer
+
+// H067 · Accounts on more than one server · T1021 · DeviceLogonEvents
+// Accounts that logged on to two or more servers in the month.
+let Servers = dynamic(["HL-DC01", "HL-APP01", "HL-FS01"]);
+DeviceLogonEvents
+| where DeviceName in (Servers)
+| summarize Servers = dcount(DeviceName), ServerList = make_set(DeviceName) by AccountName
+| where Servers >= 2
+
+// H068 · Gateway sign-in, then a remote logon · T1133 · SigninLogs, DeviceLogonEvents
+// A remote-desktop gateway sign-in followed within 15 minutes by a remote logon through the gateway (10.99.0.5). It matches on time, because sign-in names and Windows account names often differ.
+let Gateway = SigninLogs | where AppDisplayName has "Gateway" and ResultType == "0"
+    | project GatewayTime = TimeGenerated, UserPrincipalName, SourceIP = IPAddress, Key = 1;
+DeviceLogonEvents
+| where LogonType == "RemoteInteractive" and RemoteIP == "10.99.0.5"
+| extend Key = 1
+| join kind=inner Gateway on Key
+| where TimeGenerated between (GatewayTime .. GatewayTime + 15m)
+| project GatewayTime, UserPrincipalName, SourceIP, LogonTime = TimeGenerated, DeviceName, AccountName
+
+// H069 · Workstation-to-workstation Remote Desktop · T1021.001 · DeviceLogonEvents
+// Remote logons from one laptop to another: rare in most offices.
+DeviceLogonEvents
+| where LogonType == "RemoteInteractive" and RemoteIP startswith "10.10." and DeviceName startswith "HL-LT"
+| project TimeGenerated, DeviceName, AccountName, RemoteIP
+
+// ===== Collection =====
+
+// H070 · Mailbox reads from outside the UK · T1114.002 · OfficeActivity, SigninLogs
+// Mailbox access from addresses that only ever signed in from abroad.
+let AbroadIPs = SigninLogs | summarize Countries = make_set(Location) by IPAddress | where not(set_has_element(Countries, "GB"));
+OfficeActivity
+| where Operation == "MailItemsAccessed"
+| join kind=inner (AbroadIPs | project ClientIP = IPAddress, Countries) on ClientIP
+| summarize Reads = count(), First = min(TimeGenerated), Last = max(TimeGenerated) by UserId, ClientIP
+
+// H071 · Mailbox access spikes · T1114 · OfficeActivity
+// Days when someone's mailbox was read at least five times more than on their typical (median) day.
+let Daily = OfficeActivity | where Operation == "MailItemsAccessed" | summarize Reads = count() by UserId, Day = bin(TimeGenerated, 1d);
+Daily
+| join kind=inner (Daily | summarize Usual = percentile(Reads, 50) by UserId) on UserId
+| where Reads >= 5 * Usual and Reads >= 10
+| project Day, UserId, Reads, Usual
+
+// H072 · Archive tools run · T1560.001 · DeviceProcessEvents
+// Compression tools started on any device.
+DeviceProcessEvents
+| where FileName in~ ("7z.exe", "7za.exe", "rar.exe", "winrar.exe", "tar.exe", "zip.exe") or ProcessCommandLine has "Compress-Archive"
+| project TimeGenerated, DeviceName, AccountName, FolderPath, ProcessCommandLine
+
+// H073 · Password-protected archives · T1560.001 · DeviceProcessEvents
+// Archives created with a password, which hides their contents from inspection.
+DeviceProcessEvents
+| where FileName in~ ("7z.exe", "7za.exe", "rar.exe") and ProcessCommandLine matches regex @"\s-(p|hp)\S+"
+| project TimeGenerated, DeviceName, AccountName, ProcessCommandLine
+
+// H074 · Data gathered in staging folders · T1074.001 · DeviceProcessEvents
+// Command lines writing archives into ProgramData or Temp folders.
+DeviceProcessEvents
+| where ProcessCommandLine has_any (@"\ProgramData\", @"\Temp\", @"\Users\Public\")
+| where ProcessCommandLine has_any (".7z", ".zip", ".rar", ".tar")
+| project TimeGenerated, DeviceName, AccountName, ProcessCommandLine
+
+// H075 · Heaviest downloaders · T1530 · OfficeActivity
+// Users who downloaded the most files from SharePoint and OneDrive in a single day.
+OfficeActivity
+| where Operation == "FileDownloaded"
+| summarize Downloads = count() by UserId, Day = bin(TimeGenerated, 1d)
+| top 10 by Downloads
+
+// H076 · Downloads from many sites · T1530 · OfficeActivity
+// Users who downloaded from many different SharePoint sites: wider reach than most jobs need.
+OfficeActivity
+| where Operation == "FileDownloaded" and OfficeObjectId startswith "/sites/"
+| extend Site = tostring(split(OfficeObjectId, "/")[2])
+| summarize Sites = dcount(Site), Downloads = count() by UserId
+| top 10 by Sites
+
+// H077 · Who touches Finance files · T1213.002 · OfficeActivity
+// Activity on the Finance SharePoint site, by user, so unusual visitors stand out.
+OfficeActivity
+| where OfficeObjectId has "/sites/Finance/"
+| summarize Events = count(), Operations = make_set(Operation) by UserId
+| sort by Events asc
+
+// ===== Command and control =====
+
+// H078 · Connections to bare IP addresses · T1071.001 · CommonSecurityLog
+// Web requests to a raw IP address instead of a name: legitimate services almost always use names.
+CommonSecurityLog
+| where RequestURL matches regex @"^https?://\d{1,3}(\.\d{1,3}){3}"
+| project TimeGenerated, SourceIP, DestinationIP, DestinationPort, RequestURL, ReceivedBytes
+
+// H079 · Unencrypted web traffic · T1071.001 · CommonSecurityLog
+// Outbound connections on port 80 (plain HTTP).
+CommonSecurityLog
+| where DestinationPort == 80
+| summarize Connections = count(), Sources = make_set(SourceIP) by DestinationIP, RequestURL
+
+// H080 · Shells and command-line tools on the network · T1105 · DeviceNetworkEvents
+// Network connections made by PowerShell, cmd, curl and similar tools.
+DeviceNetworkEvents
+| where InitiatingProcessFileName in~ ("powershell.exe", "pwsh.exe", "cmd.exe", "curl.exe", "wget.exe", "certutil.exe", "bitsadmin.exe")
+| project TimeGenerated, DeviceName, InitiatingProcessFileName, RemoteIP, RemotePort, RemoteUrl
+
+// H081 · External addresses only one device talks to · T1071 · DeviceNetworkEvents
+// Outside addresses contacted by a single device: rare destinations hide among common ones.
+DeviceNetworkEvents
+| where not(ipv4_is_private(RemoteIP))
+| summarize Devices = dcount(DeviceName), Connections = count(), Device = any(DeviceName), Programs = make_set(InitiatingProcessFileName) by RemoteIP
+| where Devices == 1
+
+// H082 · New outside destinations · T1071 · CommonSecurityLog
+// Destinations first contacted after the learning period.
+let LabStart = toscalar(CommonSecurityLog | summarize min(TimeGenerated));
+CommonSecurityLog
+| summarize First = min(TimeGenerated), Connections = count(), Sources = make_set(SourceIP) by RequestURL
+| where First > LabStart + 7d
+
+// H083 · Small request, big download, from somewhere new · T1105 · CommonSecurityLog
+// Connections that received over 100 times what they sent, to destinations seen fewer than five times: what a tool download looks like.
+let Rare = CommonSecurityLog | summarize Seen = count() by RequestURL | where Seen < 5;
+CommonSecurityLog
+| join kind=inner Rare on RequestURL
+| where ReceivedBytes > 100 * SentBytes
+| project TimeGenerated, SourceIP, RequestURL, SentBytes, ReceivedBytes
+
+// ===== Exfiltration =====
+
+// H084 · Largest single uploads · T1048 · CommonSecurityLog
+// The ten biggest outbound transfers of the month.
+CommonSecurityLog
+| top 10 by SentBytes
+| project TimeGenerated, SourceIP, RequestURL, Sent = format_bytes(SentBytes, 1)
+
+// H085 · Upload spikes per device · T1048 · CommonSecurityLog
+// Days when a device sent ten times its typical (median) daily volume.
+let Daily = CommonSecurityLog | summarize Sent = sum(SentBytes) by SourceIP, Day = bin(TimeGenerated, 1d);
+Daily
+| join kind=inner (Daily | summarize Usual = percentile(Sent, 50) by SourceIP) on SourceIP
+| where Sent > 10 * Usual
+| project Day, SourceIP, Sent = format_bytes(Sent, 1), Usual = format_bytes(Usual, 1)
+
+// H086 · Uploads to file-sharing sites · T1567.002 · CommonSecurityLog
+// Traffic to public file-sharing and paste sites. Extend the list for your company.
+CommonSecurityLog
+| where RequestURL has_any ("quickshare", "wetransfer", "mega.nz", "dropbox", "transfer.sh", "pastebin", "file.io", "anonfiles")
+| project TimeGenerated, SourceIP, RequestURL, Sent = format_bytes(SentBytes, 1)
+
+// H087 · Command-line uploads · T1567 · DeviceProcessEvents
+// curl or PowerShell commands that send files out.
+DeviceProcessEvents
+| where (FileName =~ "curl.exe" and ProcessCommandLine has_any (" -T ", " -F ", "--upload-file", "--data-binary"))
+    or (ProcessCommandLine has "Invoke-WebRequest" and ProcessCommandLine has_any ("-Method Put", "-Method Post", "-InFile"))
+| project TimeGenerated, DeviceName, AccountName, ProcessCommandLine
+
+// H088 · Servers using a new destination · T1567 · CommonSecurityLog
+// Servers (10.20.x.x) sending to somewhere they hadn't used in the learning period.
+let LabStart = toscalar(CommonSecurityLog | summarize min(TimeGenerated));
+CommonSecurityLog
+| where SourceIP startswith "10.20."
+| summarize First = min(TimeGenerated), Sent = sum(SentBytes) by SourceIP, RequestURL
+| where First > LabStart + 7d
+| extend Sent = format_bytes(Sent, 1)
+
+// H089 · Big night-time uploads, backups excluded · T1029 · CommonSecurityLog
+// Over 100 MB sent between midnight and 06:00 UTC, leaving out the known backup service.
+CommonSecurityLog
+| where hourofday(TimeGenerated) < 6 and SentBytes > 100000000
+| where RequestURL != "backup.vaultline.example"
+| project TimeGenerated, SourceIP, RequestURL, Sent = format_bytes(SentBytes, 1)
+
+// H090 · Lopsided transfers · T1048 · CommonSecurityLog
+// Connections that sent over 1,000 times more than they received and more than 10 MB in total.
+CommonSecurityLog
+| where SentBytes > 10000000 and SentBytes > 1000 * ReceivedBytes
+| project TimeGenerated, SourceIP, RequestURL, Sent = format_bytes(SentBytes, 1), Received = format_bytes(ReceivedBytes, 1)
+
+// ===== Investigation helpers =====
+
+// H091 · Everything an address did · — · All tables
+// One IP address across every table that has one. Change the first line.
+let Indicator = "203.0.113.66";
+union
+    (SigninLogs | where IPAddress == Indicator | project TimeGenerated, Table = "SigninLogs", Detail = strcat(UserPrincipalName, " · ", AppDisplayName, " · ", ResultType)),
+    (OfficeActivity | where ClientIP == Indicator | project TimeGenerated, Table = "OfficeActivity", Detail = strcat(UserId, " · ", Operation)),
+    (UrlClickEvents | where IPAddress == Indicator | project TimeGenerated, Table = "UrlClickEvents", Detail = AccountUpn),
+    (EmailEvents | where SenderIPv4 == Indicator | project TimeGenerated, Table = "EmailEvents", Detail = Subject),
+    (DeviceNetworkEvents | where RemoteIP == Indicator | project TimeGenerated, Table = "DeviceNetworkEvents", Detail = DeviceName),
+    (CommonSecurityLog | where SourceIP == Indicator or DestinationIP == Indicator | project TimeGenerated, Table = "CommonSecurityLog", Detail = RequestURL),
+    (DeviceLogonEvents | where RemoteIP == Indicator | project TimeGenerated, Table = "DeviceLogonEvents", Detail = DeviceName)
+| sort by TimeGenerated asc
+
+// H092 · Everything one person did in a window · — · Several tables
+// A user's sign-ins, mailbox, clicks and device activity between two times. Change the first four lines. Device tables use the short Windows account name, which is often different from the sign-in name.
+let Upn = "daniel.reeve@harbourlight.example";
+let Account = "dreeve";
+let Start = toscalar(SigninLogs | where UserPrincipalName == Upn and ResultType == "500121" | summarize min(TimeGenerated));
+let End = Start + 1d;
+union
+    (SigninLogs | where UserPrincipalName == Upn | project TimeGenerated, Source = "Sign-in", Detail = strcat(IPAddress, " · ", Location, " · ", ResultType)),
+    (OfficeActivity | where UserId == Upn | project TimeGenerated, Source = "Office", Detail = strcat(Operation, " · ", ClientIP)),
+    (UrlClickEvents | where AccountUpn == Upn | project TimeGenerated, Source = "Click", Detail = Url),
+    (DeviceLogonEvents | where AccountName == Account | project TimeGenerated, Source = "Logon", Detail = strcat(DeviceName, " · ", LogonType)),
+    (DeviceProcessEvents | where AccountName == Account | project TimeGenerated, Source = "Process", Detail = strcat(DeviceName, " · ", FileName))
+| where TimeGenerated between (Start .. End)
+| sort by TimeGenerated asc
+
+// H093 · Everything on one device in a window · — · Device tables
+// Processes, logons and connections on one device in a time window. Change the first three lines.
+let Device = "HL-LT-031";
+let Start = toscalar(DeviceLogonEvents | where DeviceName == Device and LogonType == "RemoteInteractive" | summarize min(TimeGenerated));
+let End = Start + 30m;
+union
+    (DeviceProcessEvents | where DeviceName == Device | project TimeGenerated, Source = "Process", Detail = ProcessCommandLine),
+    (DeviceLogonEvents | where DeviceName == Device | project TimeGenerated, Source = "Logon", Detail = strcat(AccountName, " · ", LogonType, " · ", RemoteIP)),
+    (DeviceNetworkEvents | where DeviceName == Device | project TimeGenerated, Source = "Network", Detail = strcat(RemoteIP, ":", RemotePort, " ", RemoteUrl))
+| where TimeGenerated between (Start .. End)
+| sort by TimeGenerated asc
+
+// H094 · Thirty minutes either side of a moment · — · Several tables
+// Everything that happened across the company around one moment. Change the first line.
+let Moment = toscalar(SecurityEvent | where EventID == 1102 | project TimeGenerated);
+union
+    (DeviceProcessEvents | project TimeGenerated, Source = "Process", Where = DeviceName, Detail = FileName),
+    (CommonSecurityLog | project TimeGenerated, Source = "Firewall", Where = SourceIP, Detail = RequestURL),
+    (SecurityEvent | project TimeGenerated, Source = "Windows", Where = Computer, Detail = Activity),
+    (SigninLogs | project TimeGenerated, Source = "Sign-in", Where = IPAddress, Detail = UserPrincipalName)
+| where TimeGenerated between (Moment - 30m .. Moment + 30m)
+| sort by TimeGenerated asc
+
+// H095 · First and last seen for an indicator · — · All text columns
+// When an indicator first and last appeared, in any table, without knowing which column holds it. Slower, but thorough.
+let Indicator = "quickshare";
+union withsource = SourceTable SigninLogs, EmailEvents, EmailUrlInfo, UrlClickEvents, OfficeActivity, DeviceProcessEvents, DeviceNetworkEvents, CommonSecurityLog, SecurityEvent, DeviceLogonEvents, AuditLogs
+| where * has Indicator
+| summarize First = min(TimeGenerated), Last = max(TimeGenerated), Rows = count() by SourceTable
+
+// H096 · Accounts touched by an address · — · SigninLogs, OfficeActivity
+// Every account an address signed in as, or acted on in Office.
+let Indicator = "203.0.113.66";
+union
+    (SigninLogs | where IPAddress == Indicator | project UserPrincipalName, Source = "Sign-in", ResultType),
+    (OfficeActivity | where ClientIP == Indicator | project UserPrincipalName = UserId, Source = "Office", ResultType = Operation)
+| summarize Events = count(), Sources = make_set(Source), Results = make_set(ResultType) by UserPrincipalName
+
+// H097 · Devices that talked to an indicator · — · DeviceNetworkEvents, CommonSecurityLog
+// Which machines connected to an address or domain.
+let Indicator = "203.0.113.200";
+union
+    (DeviceNetworkEvents | where RemoteIP == Indicator or RemoteUrl has Indicator | project TimeGenerated, Device = DeviceName, Program = InitiatingProcessFileName),
+    (CommonSecurityLog | where DestinationIP == Indicator or RequestURL has Indicator | project TimeGenerated, Device = SourceIP, Program = "")
+| summarize Connections = count(), First = min(TimeGenerated), Programs = make_set(Program) by Device
+
+// H098 · An email campaign end to end · — · EmailEvents, EmailUrlInfo, UrlClickEvents
+// For one sender domain: who got it, what was linked, and who clicked.
+let Domain = "hl-invoices.example";
+EmailEvents
+| where SenderFromDomain == Domain
+| join kind=leftouter (EmailUrlInfo | project NetworkMessageId, UrlDomain) on NetworkMessageId
+| join kind=leftouter (UrlClickEvents | project NetworkMessageId, ClickTime = TimeGenerated) on NetworkMessageId
+| project TimeGenerated, RecipientEmailAddress, Subject, DeliveryAction, UrlDomain, ClickTime
+
+// H099 · Reuse an expensive result with materialize() · — · SigninLogs
+// Work out each address's sign-in counts once, then use that result twice: once to find spraying, once to label busy shared addresses.
+let ByAddress = materialize(
+    SigninLogs
+    | summarize Accounts = dcount(UserPrincipalName), Failures = countif(ResultType == "50126"), Successes = countif(ResultType == "0") by IPAddress);
+union
+    (ByAddress | where Failures >= 10 and Successes == 0 | extend Verdict = "Spraying: many failures, no successes"),
+    (ByAddress | where Failures >= 10 and Successes > 0 | extend Verdict = "Busy shared address: mostly successes")
+| project IPAddress, Accounts, Failures, Successes, Verdict
+
+// H100 · Daily data health check · — · All tables
+// Rows per table per day. A table that suddenly goes quiet may mean broken logging, or an attacker who turned it off.
+union withsource = SourceTable SigninLogs, EmailEvents, EmailUrlInfo, UrlClickEvents, OfficeActivity, DeviceProcessEvents, DeviceNetworkEvents, CommonSecurityLog, SecurityEvent, DeviceLogonEvents, AuditLogs
+| summarize Rows = count() by SourceTable, Day = bin(TimeGenerated, 1d)
+| summarize Days = count(), MinPerDay = min(Rows), MaxPerDay = max(Rows) by SourceTable
