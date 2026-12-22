@@ -1,7 +1,7 @@
 """Write setup.kql: one paste-and-run script that builds the whole lab in a free ADX cluster."""
 import json, os
 D = os.path.join(os.path.dirname(__file__), "..", "data")
-BASE_URL = "https://raw.githubusercontent.com/soufnow/harbourlight-lab/main/data/"  # set after repo exists
+BASE_URL = "https://raw.githubusercontent.com/soufnow/harbourlight-lab/main/harbourlight-lab/data/"  # set after repo exists
 
 SCHEMAS = {
  "SigninLogs": "TimeGenerated:datetime, UserPrincipalName:string, UserDisplayName:string, AppDisplayName:string, IPAddress:string, Location:string, ResultType:string, ResultDescription:string, AuthenticationRequirement:string, ClientAppUsed:string, UserAgent:string, DeviceDetail:dynamic, LocationDetails:dynamic, CorrelationId:string",
@@ -21,7 +21,7 @@ cmds = []
 for t, schema in SCHEMAS.items():
     cmds.append(
         f".set-or-replace {t} <|\n"
-        f"let LabShift = startofday(now()) - datetime(2026-12-01);\n"
+        f"let LabShift = 7d * toint((startofday(now()) - datetime(2026-12-01)) / 7d);\n"
         f"externaldata({schema})\n"
         f"[h@\"{BASE_URL}{t}.csv\"]\n"
         f"with (format=\"csv\", ignoreFirstRecord=true)\n"
@@ -32,7 +32,7 @@ cmds.append(".create-merge table Progress (DrillId:string, Result:string, Checke
 cmds.append(
  ".create-or-alter function with (docstring=\"Check a drill answer: CheckDrill('3.1', 'your answer')\") CheckDrill(drill:string, answer:string) {\n"
  "Answers\n| where DrillId == drill\n"
- "| extend Result = iff(AnswerHash == hash_sha256(tolower(trim(@\"\\s+\", answer))), \"Correct\", \"Not yet - try again\")\n"
+ "| extend Result = iff(AnswerHash == hash_sha256(tolower(trim(@\"\\s+\", replace_string(answer, \",\", \"\")))), \"Correct\", \"Not yet - try again\")\n"
  "| project DrillId, Result, CheckedAt = now()\n}")
 cmds.append(
  ".create-or-alter function with (docstring=\"Your overall lab score\") MyScore() {\n"
