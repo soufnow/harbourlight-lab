@@ -1,0 +1,1140 @@
+// Harbourlight lab - every query from 'KQL for SOC Analysts' by Adam Ward, chapter by chapter
+// Type the short ones yourself: it's how the language sticks. Copy the long ones from here.
+// To run one: click inside it and press Run (the editor runs the block between blank lines).
+// The 100 hunting queries from Chapter 17 are in hunting-library.kql.
+
+
+// ======================================================================
+// Chapter 1 — Your SOC Lab in 15 Minutes
+// ======================================================================
+
+// Step 3: Your first query - Try it
+SigninLogs
+| take 10
+
+// Step 4: How big is it? - Try it
+SigninLogs
+| count
+
+// Step 4: How big is it? - Try it
+union withsource=TableName *
+| where isnotnull(TimeGenerated)
+| summarize Rows = count(), Oldest = min(TimeGenerated), Newest = max(TimeGenerated) by TableName
+| sort by TableName asc
+
+// Step 5: Your first check - Try it
+MyScore()
+
+
+// ======================================================================
+// Chapter 2 — Reading the Logs Like an Analyst
+// ======================================================================
+
+// What's inside a table: `getschema` - Try it
+SigninLogs
+| getschema
+
+// What values turn up: `distinct` - Try it
+SigninLogs
+| distinct ResultType
+
+// Solution 2.1
+SigninLogs
+| distinct AppDisplayName
+| count
+
+// Solution 2.2
+DeviceProcessEvents
+| distinct DeviceName
+| count
+
+
+// ======================================================================
+// Chapter 3 — Filtering the Noise
+// ======================================================================
+
+// Your first filter - Try it
+SigninLogs
+| where ResultType == "50126"
+
+// Narrowing it down to one person - Try it
+SigninLogs
+| where UserPrincipalName == "lucy.martin@harbourlight.example"
+| where ResultType != "0"
+
+// `has` versus `contains`: matching words in text - Try it
+EmailEvents
+| where Subject has "invoice"
+| count
+
+// `has` versus `contains`: matching words in text - Try it
+EmailEvents
+| where Subject contains "invoice"
+| count
+
+// Checking against a list with `in` - Try it
+SigninLogs
+| where ResultType in ("50126", "50053")
+| count
+
+// Checking a range with `between` - Try it
+SigninLogs
+| where hourofday(TimeGenerated) between (0 .. 5)
+
+// A word about time: `ago()` - Try it
+SigninLogs
+| where TimeGenerated > ago(7d)
+| count
+
+// Drills
+MyScore()
+
+// Solution 3.1
+SigninLogs
+| where ResultType == "50126"
+| count
+
+// Solution 3.2
+SigninLogs
+| where UserPrincipalName == "lucy.martin@harbourlight.example"
+| where ResultType != "0"
+
+// Solution 3.3
+EmailEvents
+| where Subject has "invoice"
+| count
+
+// Solution 3.4
+SigninLogs
+| where Location != "GB"
+| where ResultType == "0"
+| count
+
+
+// ======================================================================
+// Chapter 4 — Shaping Evidence
+// ======================================================================
+
+// Choosing your columns: `project` - Try it
+SigninLogs
+| where Location != "GB"
+| where ResultType == "0"
+| project TimeGenerated, UserDisplayName, Location, IPAddress, AppDisplayName
+
+// Putting rows in order: `sort` - Try it
+SigninLogs
+| where Location != "GB"
+| where ResultType == "0"
+| project TimeGenerated, UserDisplayName, Location, IPAddress, AppDisplayName
+| sort by TimeGenerated asc
+
+// Making new columns: `extend` - Try it
+CommonSecurityLog
+| extend SentGB = SentBytes / 1000000000.0
+| project TimeGenerated, SourceIP, DestinationIP, RequestURL, SentBytes, SentGB
+| sort by TimeGenerated asc
+| take 10
+
+// The biggest, the latest, the most: `top` - Try it
+CommonSecurityLog
+| top 5 by SentBytes
+| project TimeGenerated, SourceIP, DestinationIP, RequestURL, SentBytes
+
+// Solution 4.1
+CommonSecurityLog
+| top 1 by SentBytes
+| project DestinationIP, RequestURL, SentBytes
+
+// Solution 4.2
+CommonSecurityLog
+| extend SentGB = SentBytes / 1000000000.0
+| where SentGB > 1
+| count
+
+// Solution 4.3
+SigninLogs
+| where UserDisplayName == "Daniel Reeve"
+| where Location == "NL"
+| top 1 by TimeGenerated
+| project TimeGenerated, AppDisplayName, IPAddress
+
+
+// ======================================================================
+// Chapter 5 — Counting and Grouping
+// ======================================================================
+
+// Your first `summarize` - Try it
+SigninLogs
+| summarize SignIns = count() by AppDisplayName
+
+// Where are people signing in from? - Try it
+SigninLogs
+| summarize SignIns = count() by Location
+| sort by SignIns desc
+
+// Counting different things: `dcount()` - Try it
+SigninLogs
+| where ResultType == "50126"
+| summarize Failures = count(), Accounts = dcount(UserPrincipalName) by IPAddress
+| sort by Failures desc
+
+// Counting only what matches: `countif()` - Try it
+SigninLogs
+| summarize Attempts = count(),
+            Failures = countif(ResultType == "50126"),
+            Successes = countif(ResultType == "0"),
+            Accounts = dcount(UserPrincipalName)
+    by IPAddress
+| sort by Failures desc
+| take 5
+
+// What's inside the pile: `make_set()` - Try it
+SigninLogs
+| where IPAddress == "203.0.113.45"
+| summarize Targets = make_set(UserPrincipalName), Accounts = dcount(UserPrincipalName)
+
+// Solution 5.1
+SigninLogs
+| summarize Addresses = dcount(IPAddress)
+
+// Solution 5.2
+SigninLogs
+| where IPAddress == "203.0.113.45"
+| summarize Successes = countif(ResultType == "0")
+
+// Solution 5.3
+SigninLogs
+| where ResultType == "50126"
+| summarize Failures = count() by UserPrincipalName
+| top 1 by Failures
+
+// Solution 5.4
+SigninLogs
+| where ResultType == "500121"
+| summarize Times = count() by UserPrincipalName
+
+// Solution 5.5
+SigninLogs
+| summarize SignIns = count() by Location
+| where Location == "US"
+
+
+// ======================================================================
+// Chapter 6 — Working with Time
+// ======================================================================
+
+// Buckets of time: `bin()` - Try it
+SigninLogs
+| summarize SignIns = count() by Day = bin(TimeGenerated, 1d)
+| sort by Day asc
+
+// From numbers to a picture: `render` - Try it
+SigninLogs
+| summarize SignIns = count() by Day = bin(TimeGenerated, 1d)
+| render columnchart
+
+// What time of day? `hourofday()` - Try it
+SigninLogs
+| summarize SignIns = count() by Hour = hourofday(TimeGenerated)
+| sort by Hour asc
+| render columnchart
+
+// Normal for whom? The server rhythm - Try it
+DeviceProcessEvents
+| summarize Processes = count() by Hour = hourofday(TimeGenerated)
+| sort by Hour asc
+
+// The spike you can't see - Try it
+DeviceProcessEvents
+| summarize Processes = count() by Day = bin(TimeGenerated, 1d)
+| render columnchart
+
+// The spike you can't see - Try it
+DeviceProcessEvents
+| where dayofweek(TimeGenerated) in (0d, 6d)
+| summarize Processes = count() by Day = bin(TimeGenerated, 1d)
+| render columnchart
+
+// You can now…
+DeviceProcessEvents
+| where dayofweek(TimeGenerated) == 6d
+| where hourofday(TimeGenerated) == 14
+| project TimeGenerated, DeviceName, AccountName, FileName
+
+// Solution 6.1
+DeviceProcessEvents
+| summarize Processes = count() by Hour = hourofday(TimeGenerated)
+| top 1 by Processes
+
+// Solution 6.2
+DeviceProcessEvents
+| where dayofweek(TimeGenerated) == 6d
+| summarize Processes = count() by Day = bin(TimeGenerated, 1d)
+
+// Solution 6.3
+DeviceProcessEvents
+| where hourofday(TimeGenerated) == 2
+| count
+
+
+// ======================================================================
+// Chapter 7 — Parsing Messy Fields
+// ======================================================================
+
+// Opening the envelope: dynamic columns - Try it
+SigninLogs
+| extend City = tostring(LocationDetails.city)
+| summarize SignIns = count() by City
+| sort by SignIns desc
+
+// What kind of computer? `DeviceDetail` - Try it
+SigninLogs
+| extend OS = tostring(DeviceDetail.operatingSystem),
+         Browser = tostring(DeviceDetail.browser)
+| summarize SignIns = count() by OS, Browser
+| sort by SignIns desc
+
+// What kind of computer? `DeviceDetail` - Try it
+SigninLogs
+| where tostring(LocationDetails.city) == "Amsterdam"
+| project TimeGenerated, UserDisplayName, ResultType, DeviceDetail
+
+// Pulling pieces out of text: `extract()` and `split()` - Try it
+SigninLogs
+| extend Tool = tostring(split(UserAgent, "/")[0])
+| summarize SignIns = count() by Tool
+
+// Pulling pieces out of text: `extract()` and `split()` - Try it (a line to add to the query above, not a query on its own)
+| extend Tool = extract(@"^([^/]+)", 1, UserAgent)
+
+// Carving up a command line: `parse` - Try it
+DeviceProcessEvents
+| where ProcessCommandLine has "-File"
+| parse ProcessCommandLine with * "-File " ScriptPath
+| summarize Runs = count() by AccountName, ScriptPath
+
+// Reading the scrambled ones: encoded PowerShell - Try it
+DeviceProcessEvents
+| where ProcessCommandLine has "-EncodedCommand"
+| summarize Runs = count() by DeviceName, AccountName
+
+// Reading the scrambled ones: encoded PowerShell - Try it
+DeviceProcessEvents
+| where ProcessCommandLine has "-EncodedCommand"
+| take 1
+| extend Encoded = extract(@"-EncodedCommand (\S+)", 1, ProcessCommandLine)
+| extend Decoded = replace_string(base64_decode_tostring(Encoded), "\0", "")
+| project DeviceName, Decoded
+
+// Solution 7.1
+SigninLogs
+| where tostring(LocationDetails.city) == "Amsterdam"
+| summarize SignIns = count() by OS = tostring(DeviceDetail.operatingSystem)
+
+// Solution 7.2
+SigninLogs
+| where tostring(LocationDetails.city) == "Ashburn"
+| summarize SignIns = count() by Tool = tostring(split(UserAgent, "/")[0])
+
+// Solution 7.3
+DeviceProcessEvents
+| where ProcessCommandLine has "-EncodedCommand"
+| take 1
+| extend Encoded = extract(@"-EncodedCommand (\S+)", 1, ProcessCommandLine)
+| extend Decoded = replace_string(base64_decode_tostring(Encoded), "\0", "")
+| project First = tostring(split(Decoded, " ")[0])
+
+
+// ======================================================================
+// Chapter 8 — Joining Tables
+// ======================================================================
+
+// Where to start: the email - Try it
+EmailEvents
+| summarize Emails = count() by SenderFromDomain
+| sort by Emails asc
+
+// Where to start: the email - Try it
+EmailEvents
+| where SenderFromDomain == "hl-invoices.example"
+| project TimeGenerated, SenderFromAddress, RecipientEmailAddress, Subject, DeliveryAction
+
+// Naming things: `let` (runs together with the query that uses it)
+let PhishEmails = EmailEvents
+    | where SenderFromDomain == "hl-invoices.example";
+
+// Matching rows: `join` - Try it
+let PhishEmails = EmailEvents
+    | where SenderFromDomain == "hl-invoices.example";
+PhishEmails
+| join kind=inner UrlClickEvents on NetworkMessageId
+| project ClickTime = TimeGenerated1, AccountUpn, Url, ClickedFrom = IPAddress
+
+// Who *didn't* click? `leftouter` - Try it
+let PhishEmails = EmailEvents
+    | where SenderFromDomain == "hl-invoices.example";
+PhishEmails
+| join kind=leftouter UrlClickEvents on NetworkMessageId
+| project RecipientEmailAddress, Clicked = isnotempty(AccountUpn)
+| sort by Clicked desc
+
+// Joining on different column names - Try it
+let Clickers = EmailEvents
+    | where SenderFromDomain == "hl-invoices.example"
+    | join kind=inner UrlClickEvents on NetworkMessageId
+    | distinct AccountUpn;
+Clickers
+| join kind=inner (SigninLogs | where Location != "GB") on $left.AccountUpn == $right.UserPrincipalName
+| project TimeGenerated, UserPrincipalName, Location, IPAddress, ResultType
+| sort by TimeGenerated asc
+
+// One story, many tables: `union` - Try it
+let who = "daniel.reeve@harbourlight.example";
+union
+    (EmailEvents
+        | where RecipientEmailAddress == who and SenderFromDomain == "hl-invoices.example"
+        | project TimeGenerated, Source = "Email", Detail = Subject),
+    (UrlClickEvents
+        | where AccountUpn == who and Url has "hl-invoices"
+        | project TimeGenerated, Source = "Click", Detail = Url),
+    (SigninLogs
+        | where UserPrincipalName == who and IPAddress == "203.0.113.66"
+        | project TimeGenerated, Source = "Sign-in", Detail = strcat(Location, " · ", AppDisplayName, " · result ", ResultType))
+| sort by TimeGenerated asc
+
+// Solution 8.1
+EmailEvents
+| where SenderFromDomain == "hl-invoices.example"
+| distinct SenderIPv4
+
+// Solution 8.2
+EmailEvents
+| where SenderFromDomain == "hl-invoices.example"
+| join kind=leftanti UrlClickEvents on NetworkMessageId
+| count
+
+// Solution 8.3
+let Clickers = EmailEvents
+    | where SenderFromDomain == "hl-invoices.example"
+    | join kind=inner UrlClickEvents on NetworkMessageId
+    | distinct AccountUpn;
+Clickers
+| join kind=inner (SigninLogs | where Location != "GB" and ResultType == "0") on $left.AccountUpn == $right.UserPrincipalName
+| distinct UserPrincipalName
+
+
+// ======================================================================
+// Chapter 9 — Saving Your Best Hunts
+// ======================================================================
+
+// A function in one line: `let` with parameters - Try it
+let SignInsFor = (who:string) {
+    SigninLogs
+    | where UserPrincipalName =~ who
+};
+SignInsFor("Lucy.Martin@harbourlight.example")
+| count
+
+// Saving a hunt for good: `.create-or-alter function` - Try it
+.create-or-alter function with (folder = "Hunts", docstring = "Addresses that failed on many accounts and never succeeded")
+SprayHunt(minFailures:int = 10) {
+    SigninLogs
+    | summarize Accounts = dcount(UserPrincipalName),
+                Failures = countif(ResultType == "50126"),
+                Successes = countif(ResultType == "0")
+        by IPAddress
+    | where Failures >= minFailures and Successes == 0
+}
+
+// Saving a hunt for good: `.create-or-alter function` - Try it
+SprayHunt()
+
+// The analyst's favorite: an IP sweep - Try it
+.create-or-alter function with (folder = "Hunts", docstring = "Find one IP address in every table")
+IpSweep(ip:string) {
+    union
+    (SigninLogs | where IPAddress == ip
+        | project TimeGenerated, Table = "SigninLogs", Detail = strcat(UserPrincipalName, " · ", AppDisplayName, " · result ", ResultType)),
+    (UrlClickEvents | where IPAddress == ip
+        | project TimeGenerated, Table = "UrlClickEvents", Detail = strcat(AccountUpn, " clicked ", Url)),
+    (OfficeActivity | where ClientIP == ip
+        | project TimeGenerated, Table = "OfficeActivity", Detail = strcat(UserId, " · ", Operation)),
+    (EmailEvents | where SenderIPv4 == ip
+        | project TimeGenerated, Table = "EmailEvents", Detail = strcat("to ", RecipientEmailAddress, ": ", Subject)),
+    (DeviceNetworkEvents | where RemoteIP == ip or LocalIP == ip
+        | project TimeGenerated, Table = "DeviceNetworkEvents", Detail = strcat(DeviceName, " → ", RemoteIP, ":", RemotePort, " ", RemoteUrl)),
+    (CommonSecurityLog | where SourceIP == ip or DestinationIP == ip
+        | project TimeGenerated, Table = "CommonSecurityLog", Detail = strcat(SourceIP, " → ", DestinationIP, " ", RequestURL, " (", SentBytes, " bytes sent)")),
+    (DeviceLogonEvents | where RemoteIP == ip
+        | project TimeGenerated, Table = "DeviceLogonEvents", Detail = strcat(DeviceName, " · ", AccountName, " · ", LogonType)),
+    (SecurityEvent | where IpAddress == ip
+        | project TimeGenerated, Table = "SecurityEvent", Detail = strcat(Computer, " · event ", EventID))
+}
+
+// The analyst's favorite: an IP sweep - Try it
+IpSweep("203.0.113.77")
+| summarize Rows = count() by Table
+
+// Sweeping for the attacker - Try it
+IpSweep("203.0.113.66")
+| summarize Rows = count(), First = min(TimeGenerated), Last = max(TimeGenerated) by Table
+| sort by First asc
+
+// Solution 9.1
+IpSweep("203.0.113.66")
+| count
+
+// Solution 9.2
+IpSweep("203.0.113.66")
+| where Table == "OfficeActivity"
+| count
+
+// Solution 9.3
+IpSweep("203.0.113.200")
+| summarize Tables = dcount(Table)
+
+
+// ======================================================================
+// Chapter 10 — The Phishing Email
+// ======================================================================
+
+// Investigate - Try it
+EmailEvents
+| summarize FirstSeen = min(TimeGenerated), Emails = count() by SenderFromDomain
+| sort by FirstSeen asc
+
+// Investigate - Try it
+EmailEvents
+| summarize arg_min(TimeGenerated, *) by SenderFromDomain
+| project SenderFromDomain, TimeGenerated, Subject
+
+// Investigate - Try it
+EmailEvents
+| where SenderFromDomain in ("hl-invoices.example", "deals-now.example")
+| summarize Emails = count(), Delivered = countif(DeliveryAction == "Delivered"),
+            Flagged = countif(isnotempty(ThreatTypes)), Attachments = sum(AttachmentCount)
+    by SenderFromDomain
+
+// Investigate - Try it
+EmailEvents
+| where Subject has "invoice"
+| summarize Emails = count() by Subject, SenderFromDomain
+| sort by Emails desc
+
+// Investigate - Try it
+EmailUrlInfo
+| where UrlDomain == "hl-invoices.example"
+| count
+
+// Investigate - Try it
+let who = "daniel.reeve@harbourlight.example";
+let Received = toscalar(EmailEvents
+    | where RecipientEmailAddress == who and SenderFromDomain == "hl-invoices.example"
+    | project TimeGenerated);
+let Clicked = toscalar(UrlClickEvents
+    | where AccountUpn == who and Url has "hl-invoices"
+    | project TimeGenerated);
+print Received, Clicked, Minutes = datetime_diff("minute", Clicked, Received)
+
+// Investigate - Try it
+let SprayTargets = SigninLogs
+    | where IPAddress == "203.0.113.45"
+    | distinct UserPrincipalName;
+EmailEvents
+| where SenderFromDomain == "hl-invoices.example"
+| where RecipientEmailAddress in (SprayTargets)
+| project RecipientEmailAddress
+
+// Solution 10.1
+let MonthStart = toscalar(EmailEvents | summarize min(TimeGenerated));
+EmailEvents
+| summarize FirstSeen = min(TimeGenerated) by SenderFromDomain
+| where FirstSeen >= startofday(MonthStart) + 1d
+| count
+
+// Solution 10.2
+EmailEvents
+| where SenderFromDomain == "hl-invoices.example"
+| summarize Flagged = countif(isnotempty(ThreatTypes))
+
+// Solution 10.3
+EmailUrlInfo
+| where UrlDomain == "hl-invoices.example"
+| count
+
+// Solution 10.4
+let who = "daniel.reeve@harbourlight.example";
+let Received = toscalar(EmailEvents | where RecipientEmailAddress == who and SenderFromDomain == "hl-invoices.example" | project TimeGenerated);
+let Clicked = toscalar(UrlClickEvents | where AccountUpn == who and Url has "hl-invoices" | project TimeGenerated);
+print Minutes = datetime_diff("minute", Clicked, Received)
+
+// Solution 10.5
+let SprayTargets = SigninLogs | where IPAddress == "203.0.113.45" | distinct UserPrincipalName;
+EmailEvents
+| where SenderFromDomain == "hl-invoices.example"
+| where RecipientEmailAddress in (SprayTargets)
+| count
+
+
+// ======================================================================
+// Chapter 11 — The Stolen Account
+// ======================================================================
+
+// Investigate - Try it
+SigninLogs
+| where UserPrincipalName == "daniel.reeve@harbourlight.example" and ResultType == "0"
+| sort by TimeGenerated asc
+| extend PrevCountry = prev(Location), PrevTime = prev(TimeGenerated)
+| where isnotempty(PrevCountry) and Location != PrevCountry
+| extend MinutesApart = datetime_diff("minute", TimeGenerated, PrevTime)
+| project TimeGenerated, PrevCountry, Location, MinutesApart, IPAddress
+
+// Investigate - Try it
+DeviceLogonEvents
+| where DeviceName == "HL-LT-031" and AccountName == "dreeve"
+| where LogonType == "Interactive"
+| project TimeGenerated, DeviceName, AccountName, LogonType, ActionType
+| sort by TimeGenerated asc
+
+// Investigate - Try it
+SigninLogs
+| where IPAddress == "203.0.113.66"
+| project TimeGenerated, UserPrincipalName, ResultType, ResultDescription, AppDisplayName
+| sort by TimeGenerated asc
+| take 4
+
+// Investigate - Try it
+OfficeActivity
+| where Operation == "New-InboxRule"
+| project TimeGenerated, UserId, ClientIP, Parameters
+
+// Investigate - Try it
+OfficeActivity
+| where Operation == "New-InboxRule"
+| mv-expand Param = parse_json(Parameters)
+| project TimeGenerated, UserId, ClientIP, Setting = tostring(Param.Name), Value = tostring(Param.Value)
+
+// Investigate - Try it
+OfficeActivity
+| where ClientIP == "203.0.113.66" and Operation == "MailItemsAccessed"
+| summarize Times = count(), First = min(TimeGenerated), Last = max(TimeGenerated)
+
+// Investigate - Try it
+AuditLogs
+| where TargetUser == "daniel.reeve@harbourlight.example"
+| project TimeGenerated, OperationName, InitiatedBy, Result
+| sort by TimeGenerated asc
+
+// Solution 11.1
+SigninLogs
+| where UserPrincipalName == "daniel.reeve@harbourlight.example" and ResultType == "0"
+| sort by TimeGenerated asc
+| extend PrevCountry = prev(Location), PrevTime = prev(TimeGenerated)
+| where isnotempty(PrevCountry) and Location != PrevCountry
+| summarize Fastest = min(datetime_diff("minute", TimeGenerated, PrevTime))
+
+// Solution 11.2
+SigninLogs
+| where IPAddress == "203.0.113.66" and ResultType == "500121"
+| count
+
+// Solution 11.3
+OfficeActivity
+| where Operation == "New-InboxRule" and ClientIP == "203.0.113.66"
+| mv-expand Param = parse_json(Parameters)
+| where tostring(Param.Name) == "ForwardTo"
+| project Value = tostring(Param.Value)
+
+// Solution 11.4
+OfficeActivity
+| where ClientIP == "203.0.113.66" and Operation == "MailItemsAccessed"
+| count
+
+// Solution 11.5
+let PhishTime = toscalar(EmailEvents | where SenderFromDomain == "hl-invoices.example" | summarize min(TimeGenerated));
+AuditLogs
+| where TargetUser == "daniel.reeve@harbourlight.example" and OperationName == "Register security info"
+| where TimeGenerated >= startofday(PhishTime)
+| count
+
+
+// ======================================================================
+// Chapter 12 — On the Laptop
+// ======================================================================
+
+// Investigate - Try it
+DeviceLogonEvents
+| where LogonType == "RemoteInteractive"
+| summarize Logons = count(), Computers = make_set(DeviceName) by AccountName, RemoteIP
+
+// Investigate - Try it
+DeviceLogonEvents
+| where RemoteIP == "10.99.0.5"
+| project TimeGenerated, DeviceName, AccountName, LogonType
+
+// Investigate - Try it
+DeviceProcessEvents
+| where DeviceName == "HL-LT-031"
+| where ProcessCommandLine has "-EncodedCommand"
+| count
+
+// Investigate - Try it
+DeviceProcessEvents
+| where ProcessCommandLine has_any ("-enc", "-EncodedCommand")
+| where AccountName != "SYSTEM"
+| project TimeGenerated, DeviceName, AccountName, ProcessCommandLine
+
+// Investigate - Try it
+DeviceProcessEvents
+| where DeviceName == "HL-LT-031" and ProcessCommandLine has "-enc"
+| extend Encoded = extract(@"-enc (\S+)", 1, ProcessCommandLine)
+| extend Decoded = replace_string(base64_decode_tostring(Encoded), "\0", "")
+| project TimeGenerated, Decoded
+
+// Investigate - Try it
+union
+    (DeviceNetworkEvents | where DeviceName == "HL-LT-031" and RemoteIP == "203.0.113.66"
+        | project TimeGenerated, Source = "Laptop", From = LocalIP, RemoteIP, RemotePort, Detail = InitiatingProcessFileName),
+    (CommonSecurityLog | where DestinationIP == "203.0.113.66"
+        | project TimeGenerated, Source = "Firewall", From = SourceIP, RemoteIP = DestinationIP, RemotePort = DestinationPort,
+                  Detail = strcat(RequestURL, " · received ", ReceivedBytes, " bytes"))
+
+// Investigate - Try it
+DeviceProcessEvents
+| where DeviceName == "HL-LT-031" and AccountName == "dreeve"
+| where InitiatingProcessFileName == "powershell.exe" or ProcessCommandLine has "-enc"
+| project TimeGenerated, Parent = InitiatingProcessFileName, Process = FileName, ProcessCommandLine
+| sort by TimeGenerated asc
+
+// Investigate - Try it
+DeviceProcessEvents
+| summarize Runs = count(), Devices = dcount(DeviceName), Computers = make_set(DeviceName) by FileName
+| where Runs <= 2
+| sort by Runs asc
+
+// Solution 12.1
+DeviceProcessEvents
+| where DeviceName == "HL-LT-031" and ProcessCommandLine has "-enc"
+| extend Decoded = replace_string(base64_decode_tostring(extract(@"-enc (\S+)", 1, ProcessCommandLine)), "\0", "")
+| project Script = extract(@"/([^/']+)'\)", 1, Decoded)
+
+// Solution 12.2
+CommonSecurityLog
+| where DestinationIP == "203.0.113.66"
+| project TimeGenerated, RequestURL, ReceivedBytes
+
+// Solution 12.3
+DeviceProcessEvents
+| where DeviceName == "HL-LT-031" and InitiatingProcessFileName == "powershell.exe"
+| count
+
+// Solution 12.4
+DeviceProcessEvents
+| where DeviceName == "HL-LT-031" and ProcessCommandLine has "view"
+| project ProcessCommandLine
+
+// Solution 12.5
+DeviceProcessEvents
+| summarize Runs = count() by FileName
+| where Runs <= 2
+| count
+
+
+// ======================================================================
+// Chapter 13 — Moving Sideways
+// ======================================================================
+
+// Investigate - Try it
+let Servers = dynamic(["HL-DC01", "HL-APP01", "HL-FS01"]);
+let ITAdmins = dynamic(["nkhan"]);
+DeviceLogonEvents
+| where DeviceName in (Servers)
+| where AccountName !in (ITAdmins)
+| project TimeGenerated, DeviceName, AccountName, LogonType, RemoteIP
+
+// Investigate - Try it
+SecurityEvent
+| summarize Events = count() by EventID, Activity
+| sort by Events asc
+
+// Investigate - Try it
+DeviceProcessEvents
+| where DeviceName == "HL-FS01" and AccountName == "dreeve"
+| project TimeGenerated, InitiatingProcessFileName, FileName, ProcessCommandLine
+
+// Investigate - Try it
+DeviceProcessEvents
+| where FileName == "schtasks.exe"
+| parse ProcessCommandLine with * '/tn "' TaskName '" /tr "' TaskCommand '" /sc ' Schedule ' /st ' StartTime ' /ru ' RunAs
+| extend Decoded = replace_string(base64_decode_tostring(extract(@"-enc (\S+)", 1, TaskCommand)), "\0", "")
+| project TaskName, Schedule, StartTime, RunAs, Decoded
+
+// Investigate - Try it
+SecurityEvent
+| where EventID in (4698, 1102)
+| project TimeGenerated, Computer, EventID, Activity, Account, TaskName
+
+// Investigate - Try it
+union
+    (DeviceProcessEvents | where DeviceName == "HL-FS01" and FileName == "powershell.exe" and ProcessCommandLine has "-enc"),
+    (DeviceNetworkEvents | where DeviceName == "HL-FS01" and RemoteIP == "203.0.113.66"),
+    (CommonSecurityLog | where SourceIP == "10.20.0.11" and DestinationIP == "203.0.113.66")
+| count
+
+// Solution 13.1
+DeviceLogonEvents
+| where DeviceName == "HL-FS01" and AccountName == "dreeve"
+| project TimeGenerated, RemoteIP
+
+// Solution 13.2
+SecurityEvent
+| where EventID == 4698
+| project TaskName
+
+// Solution 13.3
+DeviceProcessEvents
+| where FileName == "schtasks.exe"
+| parse ProcessCommandLine with * '/ru ' RunAs
+| project RunAs
+
+// Solution 13.4
+let Logon = toscalar(DeviceLogonEvents | where DeviceName == "HL-FS01" and AccountName == "dreeve" | project TimeGenerated);
+let Task = toscalar(DeviceProcessEvents | where FileName == "schtasks.exe" | project TimeGenerated);
+print Minutes = datetime_diff("minute", Task, Logon)
+
+// Solution 13.5
+SecurityEvent
+| summarize dcount(EventID)
+
+
+// ======================================================================
+// Chapter 14 — The Data Leaves
+// ======================================================================
+
+// Investigate - Try it
+DeviceProcessEvents
+| where DeviceName == "HL-FS01" and FileName in ("7z.exe", "curl.exe")
+| project TimeGenerated, AccountName, FolderPath, InitiatingProcessFileName, ProcessCommandLine
+
+// Investigate - Try it
+DeviceProcessEvents
+| where FileName == "7z.exe"
+| parse ProcessCommandLine with "7z.exe a -p" Password " " Archive " " Source
+| project TimeGenerated, Password, Archive, Source
+
+// Investigate - Try it
+DeviceNetworkEvents
+| where DeviceName == "HL-FS01" and InitiatingProcessFileName == "curl.exe"
+| project TimeGenerated, RemoteIP, RemotePort, RemoteUrl
+
+// Investigate - Try it
+CommonSecurityLog
+| where DestinationIP == "203.0.113.200"
+| extend Sent = format_bytes(SentBytes, 1)
+| project TimeGenerated, SourceIP, RequestURL, SentBytes, Sent, ReceivedBytes
+
+// Investigate - Try it
+CommonSecurityLog
+| where SourceIP == "10.20.0.11"
+| summarize Transfers = count(), TotalSent = sum(SentBytes), Largest = max(SentBytes), FirstSeen = min(TimeGenerated) by RequestURL
+| extend TotalSent = format_bytes(TotalSent, 1), Largest = format_bytes(Largest, 1)
+| sort by Transfers desc
+
+// Investigate - Try it
+let Night = toscalar(DeviceProcessEvents | where FileName == "7z.exe" | project startofday(TimeGenerated));
+union
+    (DeviceProcessEvents
+        | where DeviceName == "HL-FS01" and FileName in ("BackupAgent.exe", "7z.exe", "curl.exe") and startofday(TimeGenerated) == Night
+        | project TimeGenerated, Source = "Process", What = ProcessCommandLine),
+    (CommonSecurityLog
+        | where SourceIP == "10.20.0.11" and startofday(TimeGenerated) == Night
+        | project TimeGenerated, Source = "Firewall", What = strcat(RequestURL, " · sent ", format_bytes(SentBytes, 1))),
+    (SecurityEvent
+        | where Computer == "HL-FS01" and EventID == 1102
+        | project TimeGenerated, Source = "Windows log", What = Activity)
+| sort by TimeGenerated asc
+
+// Solution 14.1
+DeviceProcessEvents
+| where FileName == "7z.exe"
+| parse ProcessCommandLine with * @"D:\Shares\" Folder @"\*"
+| project Folder
+
+// Solution 14.2
+CommonSecurityLog
+| where DestinationIP == "203.0.113.200"
+| project SentBytes
+
+// Solution 14.3
+DeviceNetworkEvents
+| where InitiatingProcessFileName == "curl.exe"
+| project RemoteUrl
+
+// Solution 14.4
+let UploadEnd = toscalar(CommonSecurityLog | where DestinationIP == "203.0.113.200" | project TimeGenerated);
+let Cleared = toscalar(SecurityEvent | where EventID == 1102 | project TimeGenerated);
+print Minutes = datetime_diff("minute", Cleared, UploadEnd)
+
+// Solution 14.5
+CommonSecurityLog
+| where SourceIP == "10.20.0.11"
+| summarize dcount(DestinationIP)
+
+
+// ======================================================================
+// Chapter 15 — Writing It Up
+// ======================================================================
+
+// Investigate - Try it
+let Attacker = "203.0.113.66";
+let Day1 = toscalar(SigninLogs | summarize startofday(min(TimeGenerated)));
+union
+    (EmailEvents | where SenderFromDomain == "hl-invoices.example"
+        | summarize TimeGenerated = min(TimeGenerated), Recipients = count()
+        | project TimeGenerated, Source = "Email", What = strcat("Phishing email delivered to ", Recipients, " staff")),
+    (UrlClickEvents | where Url has "hl-invoices.example"
+        | project TimeGenerated, Source = "Email", What = strcat(AccountUpn, " clicked the link")),
+    (SigninLogs | where IPAddress == Attacker
+        | project TimeGenerated, Source = "Sign-in", What = strcat(AppDisplayName, " · result ", ResultType)),
+    (OfficeActivity | where ClientIP == Attacker
+        | summarize TimeGenerated = min(TimeGenerated), Events = count() by Operation
+        | project TimeGenerated, Source = "Mailbox", What = strcat(Operation, " × ", Events)),
+    (DeviceLogonEvents | where AccountName == "dreeve" and LogonType == "RemoteInteractive"
+        | project TimeGenerated, Source = "Logon", What = strcat("Remote Desktop to ", DeviceName, " from ", RemoteIP)),
+    (DeviceProcessEvents
+        | where FileName in ("whoami.exe", "net.exe", "nltest.exe", "ipconfig.exe", "schtasks.exe", "7z.exe", "curl.exe")
+            or ProcessCommandLine has "-enc"
+        | project TimeGenerated, Source = "Process", What = strcat(DeviceName, ": ", substring(ProcessCommandLine, 0, 60))),
+    (CommonSecurityLog | where DestinationIP in (Attacker, "203.0.113.200")
+        | project TimeGenerated, Source = "Firewall", What = strcat(RequestURL, " · sent ", format_bytes(SentBytes, 1))),
+    (SecurityEvent | where EventID in (4698, 1102)
+        | project TimeGenerated, Source = "Windows log", What = strcat(Computer, ": ", Activity))
+| extend Day = datetime_diff("day", TimeGenerated, Day1) + 1
+| extend Stage = case(Day == 18, "1 · Phishing and takeover",
+                      Day <= 20,  "2 · Mailbox",
+                      Day == 21,  "3 · Laptop",
+                      Day == 23,  "4 · File server",
+                                  "5 · Data theft")
+| extend When = strcat("Day ", Day, " ", format_datetime(TimeGenerated, "HH:mm"))
+| sort by TimeGenerated asc
+| project When, Stage, Source, What
+
+// Investigate - Try it
+union
+    (IpSweep("203.0.113.77")  | extend IOC = "203.0.113.77 (phishing sender)"),
+    (IpSweep("203.0.113.66")  | extend IOC = "203.0.113.66 (attacker)"),
+    (IpSweep("203.0.113.200") | extend IOC = "203.0.113.200 (upload site)")
+| summarize Rows = count(), Tables = make_set(Table), FirstSeen = min(TimeGenerated), LastSeen = max(TimeGenerated) by IOC
+
+// Investigate - Try it
+let FirstIn = toscalar(SigninLogs | where IPAddress == "203.0.113.66" and ResultType == "0" | summarize min(TimeGenerated));
+let LastAct = toscalar(SecurityEvent | where EventID == 1102 | project TimeGenerated);
+print AttackerIn = FirstIn, LastAction = LastAct, Hours = datetime_diff("hour", LastAct, FirstIn), Days = round(datetime_diff("hour", LastAct, FirstIn) / 24.0, 1)
+
+// Solution 15.1
+let Phish = toscalar(EmailEvents | where SenderFromDomain == "hl-invoices.example" | summarize min(TimeGenerated));
+let Upload = toscalar(CommonSecurityLog | where DestinationIP == "203.0.113.200" | project TimeGenerated);
+print Days = datetime_diff("day", Upload, Phish)
+
+// Solution 15.2
+let FirstIn = toscalar(SigninLogs | where IPAddress == "203.0.113.66" and ResultType == "0" | summarize min(TimeGenerated));
+let LastAct = toscalar(SecurityEvent | where EventID == 1102 | project TimeGenerated);
+print Hours = datetime_diff("hour", LastAct, FirstIn)
+
+// Solution 15.4
+IpSweep("203.0.113.66")
+| summarize dcount(Table)
+
+// Solution 15.5
+union IpSweep("203.0.113.77"), IpSweep("203.0.113.66"), IpSweep("203.0.113.200")
+| count
+
+
+// ======================================================================
+// Chapter 16 — From Hunt to Detection Rule
+// ======================================================================
+
+// Rule 1: MFA fatigue - Try it
+SigninLogs
+| where ResultType in ("50074", "0")
+| summarize MfaRequired = countif(ResultType == "50074"), Approved = countif(ResultType == "0")
+    by UserPrincipalName, IPAddress, bin(TimeGenerated, 1h)
+| where MfaRequired >= 1 and Approved >= 1
+| count
+
+// Rule 1: MFA fatigue - Try it
+SigninLogs
+| summarize Events = count() by ResultType, ResultDescription
+| sort by Events desc
+
+// Rule 1: MFA fatigue - Try it
+SigninLogs
+| where ResultType in ("500121", "0")
+| summarize Denied = countif(ResultType == "500121"), Approved = countif(ResultType == "0"),
+            AlertTime = max(TimeGenerated)
+    by UserPrincipalName, IPAddress, bin(TimeGenerated, 1h)
+| where Denied >= 3 and Approved >= 1
+
+// Rule 2: Sign-in from a new country - Try it
+let LabStart = toscalar(SigninLogs | summarize min(TimeGenerated));
+SigninLogs
+| where ResultType == "0"
+| summarize arg_min(TimeGenerated, IPAddress) by UserPrincipalName, Location
+| where TimeGenerated > LabStart + 7d
+
+// Rule 2: Sign-in from a new country - Try it
+let LabStart = toscalar(SigninLogs | summarize min(TimeGenerated));
+let ApprovedTravel = datatable(UserPrincipalName:string, Location:string) [
+    "tom.hughes@harbourlight.example", "ES"
+];
+SigninLogs
+| where ResultType == "0"
+| summarize arg_min(TimeGenerated, IPAddress) by UserPrincipalName, Location
+| where TimeGenerated > LabStart + 7d
+| join kind=leftanti ApprovedTravel on UserPrincipalName, Location
+
+// Rule 3: A burst of discovery commands - Try it
+let DiscoveryTools = dynamic(["whoami.exe", "net.exe", "nltest.exe", "ipconfig.exe",
+                              "systeminfo.exe", "tasklist.exe", "quser.exe"]);
+DeviceProcessEvents
+| where FileName in~ (DiscoveryTools)
+| summarize Tools = dcount(FileName), ToolList = make_set(FileName), AlertTime = max(TimeGenerated)
+    by DeviceName, AccountName, bin(TimeGenerated, 15m)
+| where Tools >= 3
+
+// The replay: when would we have known? - Try it
+let Day1 = toscalar(SigninLogs | summarize startofday(min(TimeGenerated)));
+union DetectMfaFatigue(), DetectNewCountrySignin(), DetectInboxForwardOut(), DetectDiscoveryBurst(),
+      DetectServerLogonOutsideIT(), DetectNewScheduledTask(), DetectNewServerDestination(), DetectAuditLogCleared()
+| extend When = strcat("Day ", datetime_diff("day", AlertTime, Day1) + 1, " ", format_datetime(AlertTime, "HH:mm"))
+| sort by AlertTime asc, Rule asc
+| project When, Rule, Severity, Entity, Detail
+
+// Solution 16.2
+.show function DetectNewCountrySignin
+
+// Solution 16.3
+DetectDiscoveryBurst()
+| project Detail
+
+// Solution 16.5
+let Upload = toscalar(DetectNewServerDestination() | project AlertTime);
+union DetectMfaFatigue(), DetectNewCountrySignin(), DetectInboxForwardOut(), DetectDiscoveryBurst(),
+      DetectServerLogonOutsideIT(), DetectNewScheduledTask(), DetectNewServerDestination(), DetectAuditLogCleared()
+| where AlertTime < Upload
+| count
+
+
+// ======================================================================
+// Chapter 18 — KQL in Interviews and SC-200
+// ======================================================================
+
+// 25 interview questions
+SigninLogs
+| where ResultType == "50126"
+| summarize Failures = count() by UserPrincipalName
+| top 5 by Failures
+
+// 25 interview questions
+SigninLogs
+| summarize SignIns = count() by Location
+| sort by SignIns desc
+
+// 25 interview questions
+SigninLogs
+| where ResultType == "0"
+| summarize Countries = dcount(Location), CountryList = make_set(Location) by UserPrincipalName
+| where Countries > 1
+
+// 25 interview questions
+DeviceProcessEvents
+| where InitiatingProcessFileName in~ ("winword.exe", "excel.exe", "outlook.exe", "powerpnt.exe")
+| count
+
+// 25 interview questions
+SigninLogs
+| summarize arg_max(TimeGenerated, IPAddress, Location, ResultType) by UserPrincipalName
+
+// 25 interview questions
+SigninLogs
+| where ResultType != "0"
+| summarize Failures = count() by bin(TimeGenerated, 1h)
+| render timechart
+
+// 25 interview questions
+EmailEvents
+| where SenderFromDomain == "hl-invoices.example"
+| join kind=leftouter (UrlClickEvents | project NetworkMessageId, ClickTime = TimeGenerated) on NetworkMessageId
+| project RecipientEmailAddress, Clicked = isnotempty(ClickTime)
+
+// 25 interview questions
+DeviceNetworkEvents
+| where RemoteIP in ("203.0.113.66", "203.0.113.200")
+| summarize Devices = dcount(DeviceName)
+
+// 25 interview questions
+DeviceProcessEvents
+| where ProcessCommandLine has "-enc"
+| extend Decoded = replace_string(base64_decode_tostring(extract(@"-enc ([A-Za-z0-9+/=]+)", 1, ProcessCommandLine)), "\0", "")
+| project TimeGenerated, DeviceName, Decoded
+
+// 25 interview questions
+SigninLogs
+| where ResultType in ("500121", "0")
+| sort by UserPrincipalName asc, TimeGenerated asc
+| extend PrevResult = prev(ResultType), PrevUser = prev(UserPrincipalName), PrevTime = prev(TimeGenerated)
+| where ResultType == "0" and PrevResult == "500121" and PrevUser == UserPrincipalName
+    and TimeGenerated - PrevTime <= 10m
+| summarize Users = dcount(UserPrincipalName)
+
+// You can now… - Try it
+MyScore()
+
+// You can now… - Try it
+Answers
+| where DrillId !in ((Progress | where Result == "Correct" | project DrillId))
+| project DrillId
+
+
+// ======================================================================
+// Appendix A — KQL Cheat Sheet
+// ======================================================================
+
+// The shape of every query
+TableName                              // start with a table
+| where TimeGenerated > ago(1d)        // filter by time first
+| where Column == "value"              // then filter rows
+| summarize count() by Column          // then shape or count
+| sort by count_ desc                  // then order
+
+
+// ======================================================================
+// Appendix B — From the Lab to Microsoft Sentinel
+// ======================================================================
+
+// A worked example
+SigninLogs
+| where TimeGenerated > ago(1h)
+| where ResultType in ("500121", "0")
+| summarize Denied = countif(ResultType == "500121"), Approved = countif(ResultType == "0"),
+            AlertTime = max(TimeGenerated)
+    by UserPrincipalName, IPAddress
+| where Denied >= 3 and Approved >= 1
+
+
+// ======================================================================
+// Appendix C — Stronger Hints
+// ======================================================================
+
+// Chapter 8
+EmailEvents
+| where SenderFromDomain == "hl-invoices.example"
+| join kind=leftanti UrlClickEvents on NetworkMessageId
+| count
+
+// Chapter 8
+UrlClickEvents
+| where Url has "hl-invoices.example"
+| join kind=inner (SigninLogs | where ResultType == "0" and Location != "GB")
+    on $left.AccountUpn == $right.UserPrincipalName
+| distinct AccountUpn
